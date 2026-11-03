@@ -2,9 +2,13 @@
 
 抓下遊戲裡所有的字句（頁面文字、共用語系檔、圖片上的字），並和 Excel 翻譯表比對是否一致。
 
+## 下載免安裝版（建議給同事用）
+
+到 [Releases](https://github.com/smile19990924/FSmultilanguage/releases/latest) 下載 `FSmultilanguage-v版本-win-x64.zip`，解壓縮後雙擊 `start.bat` 即可，**不需要安裝 Node.js**（壓縮檔內附 Node.js）。
+
 ## 啟動
 
-需要 Node.js 18 以上，不用另外安裝任何套件。
+需要 Node.js 18 以上，不用另外安裝任何套件。（免安裝版已內附 Node.js，可略過這一步。）
 
 - 雙擊 `start.bat`，或
 - 在這個資料夾執行 `npm start`
@@ -88,6 +92,14 @@
 - `ALLOW_HOSTS`：代理可讀取的網域，逗號分隔，預設 `object1.net`（含所有子網域）
 
 遊戲伺服器沒有開放跨網域讀取，所以頁面一律透過本機伺服器的 `/api/proxy` 讀取，而代理只會連到 `ALLOW_HOSTS` 裡的網域。
+
+## 製作免安裝版
+
+```bash
+npm run build:portable
+```
+
+會下載官方 Node.js（並比對 nodejs.org 公布的 SHA-256），連同網站打包成 `dist/FSmultilanguage-v版本-win-x64.zip`，再上傳到 GitHub Releases。出新版前請先修改 `package.json` 的 `version`。需在 Windows 上執行。
 
 ## 測試
 

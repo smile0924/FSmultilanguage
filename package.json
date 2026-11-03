@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "build:portable": "node scripts/build-portable.mjs"
   },
   "engines": {
     "node": ">=18"

@@ -8,6 +8,10 @@ test/fixtures/*
 # Local tool settings
 .claude/
 
+# The no-install package and the Node.js runtime it bundles (published as a release download)
+dist/
+runtime/
+
 node_modules/
 npm-debug.log*
 .DS_Store
