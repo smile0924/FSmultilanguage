@@ -78,6 +78,11 @@ async function main() {
   fs.rmSync(STAGE, { recursive: true, force: true });
   fs.mkdirSync(path.join(STAGE, 'runtime'), { recursive: true });
   for (const f of APP_FILES) fs.cpSync(path.join(ROOT, f), path.join(STAGE, f), { recursive: true });
+  // cmd.exe reads batch files most reliably with Windows line endings, whatever the checkout used.
+  for (const f of APP_FILES.filter((x) => x.endsWith('.bat'))) {
+    const file = path.join(STAGE, f);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\r?\n/g, '\r\n'));
+  }
   fs.copyFileSync(path.join(runtime, 'node.exe'), path.join(STAGE, 'runtime', 'node.exe'));
   fs.copyFileSync(path.join(runtime, 'LICENSE'), path.join(STAGE, 'runtime', 'LICENSE.node.txt'));
   // A byte-order mark keeps older Notepad from showing the Chinese as garbage.
