@@ -275,7 +275,7 @@ select:disabled, input:disabled { color: var(--faint); background: var(--surface
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
 .badge.muted { background: var(--mute-bg); color: var(--mute); }
 
-mark.del { background: var(--del-bg); color: var(--del-ink); border-radius: 3px; padding: 0 1px; text-decoration: line-through; text-decoration-thickness: 1px; }
+mark.del { background: var(--del-bg); color: var(--del-ink); border-radius: 3px; padding: 0 1px; }
 mark.ins { background: var(--ins-bg); color: var(--ins-ink); border-radius: 3px; padding: 0 1px; }
 mark .ws { display: inline-block; text-decoration: none; opacity: .75; }
 .gap { color: var(--bad); font-weight: 700; padding: 0 1px; }

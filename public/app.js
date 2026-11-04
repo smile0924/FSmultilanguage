@@ -287,8 +287,13 @@ async function loadList() {
   store.set('listUrl', url);
   $('loadList').disabled = true;
   gameStatus('<span class="spinner"></span> 載入遊戲清單…');
+  const slow = setTimeout(() => gameStatus('<span class="spinner"></span> 載入遊戲清單…（伺服器回應較慢，沒回應時會自動重試）'), 5000);
   try {
-    state.gameList = await loadGameList(url);
+    try {
+      state.gameList = await loadGameList(url);
+    } finally {
+      clearTimeout(slow);
+    }
     state.gamePages.clear();
     state.gameCode = '';
     state.currentGame = null;

@@ -2,6 +2,7 @@
 // which do not send CORS headers, so the browser can read their pages.
 import http from 'node:http';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,13 @@ const ALLOWED_HOSTS = (process.env.ALLOW_HOSTS || 'object1.net')
   .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const MAX_BYTES = 30 * 1024 * 1024;
+// The QA servers sometimes take 5-10 s to answer or hang outright, then answer at once on a new
+// connection. So a request that has not started answering in HEADERS_MS is dropped and sent again.
+const ATTEMPTS = 3;
+const HEADERS_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 10000;
+const BODY_MS = 60000;
+const RETRY_STATUS = new Set([502, 503, 504]);
+const OPEN_BROWSER = process.argv.includes('--open');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -33,6 +41,43 @@ function isAllowed(url) {
     && ALLOWED_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`));
 }
 
+const timeoutError = (message) => Object.assign(new Error(message), { code: 'TIMEOUT' });
+
+/** One GET: the answer must start within HEADERS_MS and finish within BODY_MS after that. */
+async function fetchOnce(url) {
+  const ctrl = new AbortController();
+  let timer = setTimeout(() => ctrl.abort(timeoutError(`${HEADERS_MS / 1000} 秒沒有回應`)), HEADERS_MS);
+  try {
+    const upstream = await fetch(url, {
+      redirect: 'manual',
+      headers: { 'user-agent': 'FS-multilanguage-checker/1.0' },
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    timer = setTimeout(() => ctrl.abort(timeoutError('下載逾時')), BODY_MS);
+    return { upstream, body: Buffer.from(await upstream.arrayBuffer()) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** fetchOnce, sent again when the connection fails, hangs or the server is briefly unavailable. */
+async function fetchRetrying(url) {
+  for (let attempt = 1; ; attempt++) {
+    let reason;
+    try {
+      const got = await fetchOnce(url);
+      if (!RETRY_STATUS.has(got.upstream.status) || attempt === ATTEMPTS) return got;
+      reason = `HTTP ${got.upstream.status}`;
+    } catch (err) {
+      reason = err.cause?.code || err.message;
+      if (attempt === ATTEMPTS) throw Object.assign(new Error(`${reason}（已試 ${ATTEMPTS} 次）`), { cause: err });
+    }
+    console.warn(`${url.hostname} 回應不順（${reason}），重試第 ${attempt} 次：${url.pathname}`);
+    await new Promise((r) => setTimeout(r, 500 * attempt));
+  }
+}
+
 async function proxy(res, target) {
   let url;
   try {
@@ -42,22 +87,17 @@ async function proxy(res, target) {
   }
   for (let hop = 0; hop < 5; hop++) {
     if (!isAllowed(url)) return sendJson(res, 403, { error: `不允許的網域：${url.hostname}（可用 ALLOW_HOSTS 設定）` });
-    let upstream;
+    let upstream, body;
     try {
-      upstream = await fetch(url, {
-        redirect: 'manual',
-        headers: { 'user-agent': 'FS-multilanguage-checker/1.0' },
-        signal: AbortSignal.timeout(20000),
-      });
+      ({ upstream, body } = await fetchRetrying(url));
     } catch (err) {
-      return sendJson(res, 502, { error: `無法連線：${err.cause?.code || err.message}` });
+      return sendJson(res, 502, { error: `無法連線：${err.message}` });
     }
     const location = upstream.headers.get('location');
     if (upstream.status >= 300 && upstream.status < 400 && location) {
       url = new URL(location, url);
       continue;
     }
-    const body = Buffer.from(await upstream.arrayBuffer());
     if (body.length > MAX_BYTES) return sendJson(res, 413, { error: '檔案太大' });
     res.writeHead(upstream.status, {
       'content-type': upstream.headers.get('content-type') || 'application/octet-stream',
@@ -100,8 +140,28 @@ function lanAddresses() {
     .map((a) => a.address);
 }
 
+/** Opens the page in the default browser (start.bat passes --open), only once the server answers. */
+function openBrowser() {
+  if (!OPEN_BROWSER) return;
+  const url = `http://localhost:${PORT}`;
+  const [cmd, args] = process.platform === 'win32' ? ['explorer.exe', [url]]
+    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  try {
+    spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  } catch { /* no browser to open: the address is printed below */ }
+}
+
+server.on('error', (err) => {
+  if (err.code !== 'EADDRINUSE') throw err;
+  // Usually start.bat was double-clicked twice: the site is already running, so just show it.
+  console.log(`埠 ${PORT} 已被使用，網站可能已經在另一個黑色視窗執行中：http://localhost:${PORT}`);
+  openBrowser();
+  process.exitCode = 1;
+});
+
 server.listen(PORT, HOST, () => {
   const shared = HOST === '0.0.0.0';
+  openBrowser();
   console.log(`多語系比對工具已啟動：http://${shared ? 'localhost' : HOST}:${PORT}`);
   if (shared) {
     console.log('\n同事請用瀏覽器開下面其中一個網址（要和這台電腦在同一個網路）：');

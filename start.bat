@@ -13,6 +13,6 @@ if "%NODE%"=="node" (
     exit /b 1
   )
 )
-start "" http://localhost:5178
-"%NODE%" server.js
+rem server.js opens the browser itself once it is listening, so the page never shows "can't connect".
+"%NODE%" server.js --open
 pause
