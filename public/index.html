@@ -43,8 +43,8 @@
         <header class="card-head"><span class="step">2</span><h2>比對對象</h2></header>
         <div class="tabs" role="tablist">
           <button type="button" role="tab" data-tab="game" aria-selected="true">遊戲清單</button>
-          <button type="button" role="tab" data-tab="url" aria-selected="false">貼上連結</button>
-          <button type="button" role="tab" data-tab="file" aria-selected="false">上傳頁面檔</button>
+          <button type="button" role="tab" data-tab="demo" aria-selected="false">DEMO連結</button>
+          <button type="button" role="tab" data-tab="url" aria-selected="false">頁面連結</button>
           <button type="button" role="tab" data-tab="text" aria-selected="false">貼上文字</button>
         </div>
 
@@ -72,20 +72,27 @@
           <p class="status" id="gameStatus" role="status"></p>
         </div>
 
+        <div class="tabpanel" data-panel="demo" hidden>
+          <label class="field"><span>DEMO 連結（開遊戲的網址，任一語言都可以）</span>
+            <div class="inline">
+              <input id="demoUrl" type="url" spellcheck="false" autocomplete="off"
+                placeholder="https://dev-go.object1.net/touch/fsnew/…/games/treeofwild/index.jsp?game=S-TW02&amp;…">
+              <button type="button" class="btn" id="demoLoad">讀取</button>
+            </div>
+          </label>
+          <p class="meta" id="demoInfo"></p>
+          <div class="grid2">
+            <label class="field"><span>內容</span><select id="demoKind" disabled></select></label>
+            <label class="field"><span>語言</span><select id="demoLang" disabled></select></label>
+          </div>
+          <p class="status" id="demoStatus" role="status"></p>
+        </div>
+
         <div class="tabpanel" data-panel="url" hidden>
-          <label class="field"><span>頁面連結（一行一個；會依網址中的 _th_TH. 等判斷語言）</span>
+          <label class="field"><span>頁面連結（paytable、help 等 .html；一行一個，會依網址中的 _th_TH. 等判斷語言）</span>
             <textarea id="urlInput" rows="5" spellcheck="false" placeholder="https://qa-static.object1.net/…/paytable_th_TH.ba9e9fcd.html"></textarea>
           </label>
           <label class="field"><span>網址判斷不出語言時，視為</span><select id="urlLang"></select></label>
-        </div>
-
-        <div class="tabpanel" data-panel="file" hidden>
-          <label class="drop small" id="pageDrop">
-            <input type="file" id="pageFiles" accept=".html,.htm,.txt" multiple>
-            <span class="drop-title">選擇 HTML / TXT 檔（可多選）</span>
-            <span class="drop-sub">依檔名判斷語言，例如 paytable_th_TH.html</span>
-          </label>
-          <ul id="fileList" class="file-list"></ul>
         </div>
 
         <div class="tabpanel" data-panel="text" hidden>

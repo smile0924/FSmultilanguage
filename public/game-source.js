@@ -15,6 +15,26 @@ export async function fetchText(url) {
   return text;
 }
 
+/**
+ * Reads a game launch (DEMO) link such as
+ *   https://dev-go.object1.net/touch/fsnew/20260101P/games/treeofwild/index.jsp?game=S-TW02&…&language=en_US
+ * into the list base, the game and the link's language; null when it is not such a link.
+ * The language is found anywhere in the query, so a garbled "langulanguage=en_USage=en_US" still reads.
+ */
+export function parseDemoLink(text) {
+  let url;
+  try {
+    url = new URL(String(text).trim());
+  } catch {
+    return null;
+  }
+  const m = /^(.*\/)([^/]+)\/games\/([^/]+)\/(?:index\.jsp)?$/i.exec(url.pathname);
+  if (!/^https?:$/.test(url.protocol) || !m) return null;
+  const code = url.searchParams.get('game') || '';
+  const language = /language=([a-z]{2}_[A-Z]{2})/.exec(url.search)?.[1] || '';
+  return { base: url.origin + m[1], game: { code, folder: m[3], version: m[2], name: m[3] }, language };
+}
+
 /** Reads map.js next to list.jsp: { "S-TW02": ["treeofwild", "20260101P", "Tree of Wild"], ... } */
 export async function loadGameList(listUrl) {
   const base = new URL('.', listUrl).href;

@@ -2,7 +2,7 @@ import {
   LANGUAGES, STATUS, languageName, parseSheet, combineSheets, compareLanguage, pageToSegments, detectLanguageFromUrl, sheetKey,
 } from './compare.js';
 import {
-  fetchText, loadGameList, resolveGamePages, pageKindName, collectGameStrings, SOURCE_KINDS,
+  fetchText, loadGameList, parseDemoLink, resolveGamePages, pageKindName, collectGameStrings, SOURCE_KINDS,
 } from './game-source.js';
 
 const $ = (id) => document.getElementById(id);
@@ -56,14 +56,15 @@ const state = {
   gamePages: new Map(),
   gameCode: '', // the game picked in the search box
   currentGame: null,
-  pageFiles: [],
+  demoGame: null, // the game a DEMO link opens: { game, env, linkLang, link, …resolved pages }
   runs: [],
   selected: 0,
   filter: 'all',
   view: 'game', // 'game': every game string answered by the Excel; 'excel': every Excel row and where the game has it
   gameFilter: 'all',
   listed: false, // the last run reports only the Excel's lines (CONTENT_LISTED)
-  runEnv: '', // environment of the last run's game list, for the report's file name
+  runEnv: '', // environment of the last run's game, for the report's file name
+  runGame: '', // name of the last run's game, for the report's file name
 };
 
 // ---------------------------------------------------------------------------
@@ -276,8 +277,8 @@ function refreshLanguageSelects() {
   };
   pick($('urlLang'));
   pick($('textLang'));
-  renderFileList();
-  if (state.currentGame) fillGameLanguages();
+  if (state.currentGame) fillGameLanguages('game');
+  if (state.demoGame) fillGameLanguages('demo');
 }
 
 function setTab(tab) {
@@ -287,10 +288,47 @@ function setTab(tab) {
   updateRunButton();
 }
 
-function gameStatus(msg, tone = '') {
-  const el = $('gameStatus');
+// 遊戲清單 and DEMO連結 both compare a whole game: they share the code below, each with its own menus.
+const GAME_TABS = {
+  game: { kind: 'pageKind', lang: 'gameLang', status: 'gameStatus' },
+  demo: { kind: 'demoKind', lang: 'demoLang', status: 'demoStatus' },
+};
+const gameOf = (tab) => (tab === 'demo' ? state.demoGame : tab === 'game' ? state.currentGame : null);
+
+function tabStatus(tab, msg, tone = '') {
+  const el = $(GAME_TABS[tab].status);
   el.className = `status ${tone}`;
   el.innerHTML = msg;
+}
+const gameStatus = (msg, tone) => tabStatus('game', msg, tone);
+const demoStatus = (msg, tone) => tabStatus('demo', msg, tone);
+
+/** Empties a tab's 內容 and 語言 menus while its game is (re)loading. */
+function clearGameMenus(tab) {
+  const { kind, lang } = GAME_TABS[tab];
+  $(kind).disabled = $(lang).disabled = true;
+  $(kind).innerHTML = $(lang).innerHTML = '';
+}
+
+/** Fills a tab's 內容 menu for a game whose pages were found, then its 語言 menu. */
+function showGameContent(tab, current) {
+  const kinds = Object.keys(current.pages).sort((a, b) => (a === 'paytable' ? -1 : b === 'paytable' ? 1 : a.localeCompare(b)));
+  const hasImages = Object.keys(current.images).length > 0;
+  if (!kinds.length && !hasImages) throw new Error('遊戲程式裡找不到任何語言資源（paytable_xx_XX.html 或圖片）');
+  if (tab === 'demo') state.demoGame = current;
+  else state.currentGame = current;
+  const el = $(GAME_TABS[tab].kind);
+  const prev = store.get('content', CONTENT_ALL);
+  el.innerHTML = [
+    hasImages ? `<option value="${CONTENT_ALL}">全部字句（頁面＋文字資料＋圖片 OCR）</option>` : '',
+    `<option value="${CONTENT_LISTED}">只比對 Excel 上的字句（只改了少數字句時用）</option>`,
+    `<option value="${CONTENT_NO_OCR}">頁面＋文字資料（不含圖片）</option>`,
+    ...kinds.map((k) => `<option value="${esc(k)}">只有${esc(pageKindName(k))}</option>`),
+    hasImages ? `<option value="${CONTENT_IMAGES}">只有遊戲內圖片文字（OCR）</option>` : '',
+  ].join('');
+  if ([...el.options].some((o) => o.value === prev)) el.value = prev;
+  el.disabled = false;
+  fillGameLanguages(tab);
 }
 
 const currentEnv = () => LIST_ENVS.find((e) => e.id === $('listEnv').value) || null;
@@ -317,8 +355,7 @@ async function loadList() {
   $('gameSearch').disabled = true;
   closePicker();
   $('gameSearch').placeholder = '請先載入遊戲清單';
-  $('pageKind').disabled = $('gameLang').disabled = true;
-  $('pageKind').innerHTML = $('gameLang').innerHTML = '';
+  clearGameMenus('game');
   updateRunButton();
   if (!url) {
     $('loadList').disabled = false;
@@ -454,8 +491,7 @@ async function pickGame(code) {
 async function selectGame(code) {
   const game = state.gameList?.games.find((g) => g.code === code);
   state.currentGame = null;
-  $('pageKind').disabled = $('gameLang').disabled = true;
-  $('pageKind').innerHTML = $('gameLang').innerHTML = '';
+  clearGameMenus('game');
   updateRunButton();
   if (!game) return gameStatus('');
   store.set('game', code);
@@ -470,31 +506,17 @@ async function selectGame(code) {
       state.gamePages.set(code, resolved);
     }
     if (stale()) return;
-    const kinds = Object.keys(resolved.pages).sort((a, b) => (a === 'paytable' ? -1 : b === 'paytable' ? 1 : a.localeCompare(b)));
-    const hasImages = Object.keys(resolved.images).length > 0;
-    if (!kinds.length && !hasImages) throw new Error('遊戲程式裡找不到任何語言資源（paytable_xx_XX.html 或圖片）');
-    state.currentGame = { game, ...resolved };
-    const prev = store.get('content', CONTENT_ALL);
-    $('pageKind').innerHTML = [
-      hasImages ? `<option value="${CONTENT_ALL}">全部字句（頁面＋文字資料＋圖片 OCR）</option>` : '',
-      `<option value="${CONTENT_LISTED}">只比對 Excel 上的字句（只改了少數字句時用）</option>`,
-      `<option value="${CONTENT_NO_OCR}">頁面＋文字資料（不含圖片）</option>`,
-      ...kinds.map((k) => `<option value="${esc(k)}">只有${esc(pageKindName(k))}</option>`),
-      hasImages ? `<option value="${CONTENT_IMAGES}">只有遊戲內圖片文字（OCR）</option>` : '',
-    ].join('');
-    if ([...$('pageKind').options].some((o) => o.value === prev)) $('pageKind').value = prev;
-    $('pageKind').disabled = false;
-    fillGameLanguages();
+    showGameContent('game', { game, env: envName(), ...resolved });
   } catch (err) {
     if (!stale()) gameStatus(esc(err.message), 'error');
   }
   updateRunButton();
 }
 
-/** What to collect for the selected content option. */
-function contentPlan() {
-  const { pages, images, texts } = state.currentGame;
-  const content = $('pageKind').value;
+/** What to collect for the content option selected in a game tab. */
+function contentPlan(tab) {
+  const { pages, images, texts } = gameOf(tab);
+  const content = $(GAME_TABS[tab].kind).value;
   const kinds = Object.keys(pages);
   const hasAny = (c) => kinds.some((k) => pages[k][c]) || texts[c] || images[c]?.length;
   if (content === CONTENT_ALL) return { pageKinds: kinds, includeTexts: true, includeImages: true, has: hasAny };
@@ -506,21 +528,22 @@ function contentPlan() {
   return { pageKinds: [content], includeTexts: false, includeImages: false, has: (c) => pages[content]?.[c] };
 }
 
-function fillGameLanguages() {
-  const plan = contentPlan();
-  store.set('content', $('pageKind').value);
+function fillGameLanguages(tab) {
+  const plan = contentPlan(tab);
+  const langEl = $(GAME_TABS[tab].lang);
+  store.set('content', $(GAME_TABS[tab].kind).value);
   const excel = state.sheet?.languages || [];
   // Checking only the Excel's lines needs a language the Excel has.
   const gameLangs = LANGUAGES.map((l) => l.code).filter((c) => plan.has(c) && (!plan.listedOnly || excel.includes(c)));
   const inExcel = gameLangs.filter((c) => excel.includes(c));
-  const prev = $('gameLang').value;
-  $('gameLang').innerHTML = [
+  const prev = langEl.value;
+  langEl.innerHTML = [
     inExcel.length && inExcel.length < gameLangs.length ? `<option value="*excel">Excel 內的語言（${inExcel.length}）</option>` : '',
     `<option value="*">${plan.listedOnly ? 'Excel 內的語言' : '全部語言'}（${gameLangs.length}）</option>`,
     langOptions(gameLangs, prev),
   ].join('');
-  if ([...$('gameLang').options].some((o) => o.value === prev)) $('gameLang').value = prev;
-  $('gameLang').disabled = !gameLangs.length;
+  if ([...langEl.options].some((o) => o.value === prev)) langEl.value = prev;
+  langEl.disabled = !gameLangs.length;
   const lacking = excel.filter((c) => !plan.has(c));
   let msg;
   if (plan.listedOnly && !state.sheet?.rows.length) msg = '請先在左邊上傳 Excel：這個選項只比對 Excel 上列出的字句';
@@ -530,7 +553,55 @@ function fillGameLanguages() {
     if (plan.listedOnly) msg += '<br><span class="hint-text">只列出 Excel 上的字句；頁面文字都找到時不跑圖片 OCR，比較快</span>';
     else if (plan.includeImages) msg += '<br><span class="hint-text">圖片文字用 OCR 辨識：第一次會下載辨識模型，每種語言約 20–60 秒</span>';
   }
-  gameStatus(msg, gameLangs.length ? 'ok' : 'error');
+  tabStatus(tab, msg, gameLangs.length ? 'ok' : 'error');
+  updateRunButton();
+}
+
+// ---------------------------------------------------------------------------
+// DEMO連結: the game, version and environment come from a launch link; every language can be checked.
+
+let demoLoads = 0;
+let loadedDemoLink = '';
+
+async function loadDemo(force = false) {
+  const link = $('demoUrl').value.trim();
+  if (!force && link === loadedDemoLink) return; // already showing (or loading) this link
+  loadedDemoLink = link;
+  const token = ++demoLoads;
+  const current = () => token === demoLoads;
+  state.demoGame = null;
+  clearGameMenus('demo');
+  $('demoInfo').textContent = '';
+  updateRunButton();
+  if (!link) return demoStatus('');
+  const parsed = parseDemoLink(link);
+  if (!parsed) {
+    return demoStatus('看不出是哪款遊戲：請貼開遊戲的網址，像 https://…/touch/fsnew/20260101P/games/treeofwild/index.jsp?game=S-TW02&…', 'error');
+  }
+  const origin = new URL(parsed.base).origin;
+  const env = LIST_ENVS.find((e) => new URL(e.url).origin === origin)?.name || new URL(parsed.base).hostname;
+  const game = { ...parsed.game };
+  $('demoLoad').disabled = true;
+  demoStatus('<span class="spinner"></span> 讀取遊戲資料…');
+  try {
+    // map.js has the game's display name (and its code, if the link left it out).
+    try {
+      const list = await loadGameList(new URL('list.jsp', parsed.base).href);
+      const known = list.games.find((g) => (game.code ? g.code === game.code : g.folder === game.folder));
+      if (known) Object.assign(game, { code: known.code, name: known.name });
+    } catch { /* the folder name will do */ }
+    if (!current()) return;
+    if (!game.code) throw new Error('連結裡沒有 game= 遊戲代碼');
+    const linkLang = parsed.language ? `連結語言：${languageName(parsed.language)}（${parsed.language}），可在下面改選其他語言` : '';
+    $('demoInfo').textContent = [`${env} · ${game.name}（${game.code}）· ${game.version}`, linkLang].filter(Boolean).join('　');
+    const resolved = await resolveGamePages(parsed.base, game, (m) => current() && demoStatus(`<span class="spinner"></span> ${esc(m)}`));
+    if (!current()) return;
+    showGameContent('demo', { game, env, linkLang: parsed.language, link, ...resolved });
+  } catch (err) {
+    if (current()) demoStatus(esc(`讀取失敗：${err.message}`), 'error');
+  } finally {
+    if (current()) $('demoLoad').disabled = false;
+  }
   updateRunButton();
 }
 
@@ -538,37 +609,20 @@ function urlJobs() {
   return $('urlInput').value.split(/\s+/).map((s) => s.trim()).filter((s) => /^https?:\/\//i.test(s));
 }
 
-async function addPageFiles(files) {
-  for (const file of files) {
-    const content = await file.text();
-    state.pageFiles.push({ name: file.name, content, code: detectLanguageFromUrl(file.name) || $('urlLang').value });
-  }
-  renderFileList();
-  updateRunButton();
-}
-
-function renderFileList() {
-  const codes = excelLanguages();
-  $('fileList').innerHTML = state.pageFiles.map((f, i) => `
-    <li>
-      <span class="name" title="${esc(f.name)}">${esc(f.name)}</span>
-      <select data-file="${i}" aria-label="語言">${langOptions(codes.includes(f.code) ? codes : [f.code, ...codes], f.code)}</select>
-      <button type="button" class="link" data-remove="${i}">移除</button>
-    </li>`).join('');
-}
-
 const pageLines = (content, source, href) => pageToSegments(content).map((text) => ({ text, kind: 'page', source, href }));
 
 function buildJobs() {
-  if (state.tab === 'game') {
-    if (!state.currentGame || $('gameLang').disabled) return [];
-    const resolved = state.currentGame;
-    const plan = contentPlan();
-    const pick = $('gameLang').value;
+  if (GAME_TABS[state.tab]) {
+    const tab = state.tab;
+    const resolved = gameOf(tab);
+    const langEl = $(GAME_TABS[tab].lang);
+    if (!resolved || langEl.disabled) return [];
+    const plan = contentPlan(tab);
+    const pick = langEl.value;
     const excel = state.sheet?.languages || [];
-    const codes = [...$('gameLang').options].map((o) => o.value)
+    const codes = [...langEl.options].map((o) => o.value)
       .filter((c) => !c.startsWith('*') && (pick === '*' || c === pick || (pick === '*excel' && excel.includes(c))));
-    const label = $('pageKind').selectedOptions[0]?.textContent || '';
+    const label = $(GAME_TABS[tab].kind).selectedOptions[0]?.textContent || '';
     return codes.map((code) => ({
       code,
       href: resolved.pages.paytable?.[code] || Object.values(resolved.pages).map((p) => p[code]).find(Boolean),
@@ -591,9 +645,6 @@ function buildJobs() {
       code: detectLanguageFromUrl(url) || $('urlLang').value, href: url, label: url,
       load: async () => pageLines(await fetchText(url), url.split('/').pop(), url),
     }));
-  }
-  if (state.tab === 'file') {
-    return state.pageFiles.map((f) => ({ code: f.code, label: f.name, load: async () => pageLines(f.content, f.name) }));
   }
   const text = $('textInput').value;
   return text.trim() ? [{ code: $('textLang').value, label: '貼上的文字', load: async () => pageLines(text, '貼上的文字') }] : [];
@@ -632,7 +683,8 @@ async function run() {
   state.selected = 0;
   state.filter = 'all';
   state.listed = jobs.some((j) => j.listed);
-  state.runEnv = state.tab === 'game' ? envName() : '';
+  state.runEnv = gameOf(state.tab)?.env || '';
+  state.runGame = gameOf(state.tab)?.game.name || '';
   state.view = 'game';
   state.gameFilter = 'all';
   renderSummary();
@@ -1022,7 +1074,7 @@ function exportReport() {
   XLSX.utils.book_append_sheet(wb, ws, '總覽');
 
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-  const name = [state.sheetName || state.currentGame?.game.name || '遊戲字句', state.runEnv.replace(/\s+/g, '')]
+  const name = [state.sheetName || state.runGame || '遊戲字句', state.runEnv.replace(/\s+/g, '')]
     .filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g, '_');
   if (listed) {
     for (const r of done) XLSX.utils.book_append_sheet(wb, excelRowsSheet(r), `${languageName(r.code)} ${r.code}`.slice(0, 31));
@@ -1149,23 +1201,20 @@ function init() {
     const li = e.target.closest('[data-code]');
     if (li) pickGame(li.dataset.code);
   });
-  $('pageKind').addEventListener('change', fillGameLanguages);
-  $('gameLang').addEventListener('change', updateRunButton);
+  for (const tab of Object.keys(GAME_TABS)) {
+    $(GAME_TABS[tab].kind).addEventListener('change', () => fillGameLanguages(tab));
+    $(GAME_TABS[tab].lang).addEventListener('change', updateRunButton);
+  }
+  // A pasted link loads at once; typing one loads when it is complete enough to read.
+  let demoTimer;
+  $('demoUrl').addEventListener('input', () => {
+    clearTimeout(demoTimer);
+    demoTimer = setTimeout(() => loadDemo(), 400);
+  });
+  $('demoUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(demoTimer); loadDemo(true); } });
+  $('demoLoad').addEventListener('click', () => { clearTimeout(demoTimer); loadDemo(true); });
   $('urlInput').addEventListener('input', updateRunButton);
   $('textInput').addEventListener('input', updateRunButton);
-  $('pageFiles').addEventListener('change', (e) => { addPageFiles([...e.target.files]); e.target.value = ''; });
-  wireDrop($('pageDrop'), addPageFiles);
-  $('fileList').addEventListener('change', (e) => {
-    const i = e.target.dataset.file;
-    if (i !== undefined) state.pageFiles[i].code = e.target.value;
-  });
-  $('fileList').addEventListener('click', (e) => {
-    const i = e.target.dataset.remove;
-    if (i === undefined) return;
-    state.pageFiles.splice(Number(i), 1);
-    renderFileList();
-    updateRunButton();
-  });
 
   $('threshold').addEventListener('input', (e) => { $('thresholdOut').textContent = `${e.target.value}%`; });
   $('threshold').addEventListener('change', (e) => { store.set('threshold', Number(e.target.value)); recompute(); });
