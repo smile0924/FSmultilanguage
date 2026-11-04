@@ -55,9 +55,13 @@
               <button type="button" class="btn" id="loadList">載入</button>
             </div>
           </label>
-          <label class="field"><span>遊戲</span>
-            <select id="gameSelect" disabled><option>請先載入遊戲清單</option></select>
-          </label>
+          <div class="field"><label for="gameSearch">遊戲</label>
+            <div class="combo">
+              <input id="gameSearch" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gameOptions"
+                autocomplete="off" spellcheck="false" placeholder="請先載入遊戲清單" disabled>
+              <ul id="gameOptions" class="combo-list" role="listbox" aria-label="遊戲" hidden></ul>
+            </div>
+          </div>
           <div class="grid2">
             <label class="field"><span>內容</span><select id="pageKind" disabled></select></label>
             <label class="field"><span>語言</span><select id="gameLang" disabled></select></label>
@@ -104,15 +108,11 @@
         <h2>比對結果</h2>
         <button type="button" id="exportBtn" class="btn" disabled>匯出 Excel 報告</button>
       </div>
-      <div class="legend">
-        <span class="badge ok">相符</span>
-        <span class="badge bad">仍為舊翻譯</span><span class="legend-text">頁面還是原欄位，未換成 revised</span>
-        <span class="badge bad">文字不符</span><span class="legend-text"><mark class="del">紅底</mark> = Excel 有、頁面沒有；<mark class="ins">黃底</mark> = 頁面多出或不同</span>
-        <span class="badge warn">需看圖確認</span><span class="legend-text">圖片 OCR 讀到的字和 Excel 不完全一樣，請看縮圖判斷</span>
-        <span class="badge warn">空白/標點差異</span>
-        <span class="badge muted">找不到</span><span class="legend-text">遊戲裡沒有相似的文字（未上版，或 OCR 認不出來）</span>
-        <span class="ocr-tag">OCR</span><span class="legend-text">比對的是圖片上的字，請對照縮圖確認</span>
-      </div>
+      <p class="legend">
+        <span><mark class="del">紅底</mark> 遊戲缺少</span>
+        <span><mark class="ins">黃底</mark> 遊戲不同</span>
+        <span><span class="ocr-tag">OCR</span>圖片上的字，可能認錯，請看縮圖</span>
+      </p>
       <div id="summary" class="summary"></div>
       <div id="detail"></div>
     </section>

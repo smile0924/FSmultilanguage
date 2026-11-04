@@ -1,6 +1,6 @@
 {
   "name": "fs-multilanguage-checker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "比對遊戲頁面文字與多語系 Excel 是否一致",
   "type": "module",

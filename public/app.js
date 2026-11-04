@@ -9,9 +9,13 @@ const $ = (id) => document.getElementById(id);
 const EMPTY_SHEET = { headerRow: 0, columns: [], languages: [], rows: [] };
 
 // What the game tab can collect: everything, everything but OCR, one page type, or only image lettering.
+// CONTENT_LISTED reads everything too but reports only the Excel's lines, for an Excel listing a few changes.
 const CONTENT_ALL = '*all';
+const CONTENT_LISTED = '*listed';
 const CONTENT_NO_OCR = '*text';
 const CONTENT_IMAGES = '*images';
+// Row results images cannot improve on, so OCR is skipped when every Excel line ends up this way.
+const SETTLED = new Set(['match', 'covered']);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DEFAULT_LIST_URL = 'https://qa-go.object1.net/touch/fsnew/list.jsp';
 
@@ -40,6 +44,7 @@ const state = {
   tab: 'game',
   gameList: null,
   gamePages: new Map(),
+  gameCode: '', // the game picked in the search box
   currentGame: null,
   pageFiles: [],
   runs: [],
@@ -47,6 +52,7 @@ const state = {
   filter: 'all',
   view: 'game', // 'game': every game string answered by the Excel; 'excel': every Excel row and where the game has it
   gameFilter: 'all',
+  listed: false, // the last run reports only the Excel's lines (CONTENT_LISTED)
 };
 
 // ---------------------------------------------------------------------------
@@ -284,17 +290,16 @@ async function loadList() {
   try {
     state.gameList = await loadGameList(url);
     state.gamePages.clear();
-    const sel = $('gameSelect');
-    sel.innerHTML = '<option value="">— 選擇遊戲 —</option>' + state.gameList.games
-      .map((g) => `<option value="${esc(g.code)}">${esc(g.name)}（${esc(g.code)}）· ${esc(g.version || '—')}</option>`).join('');
-    sel.disabled = false;
+    state.gameCode = '';
+    state.currentGame = null;
+    $('gameSearch').disabled = false;
+    closePicker();
+    $('pageKind').disabled = $('gameLang').disabled = true;
+    $('pageKind').innerHTML = $('gameLang').innerHTML = '';
     gameStatus(`共 ${state.gameList.games.length} 款遊戲`, 'ok');
     if (!autoPickGame()) {
       const last = store.get('game', '');
-      if (last && state.gameList.games.some((g) => g.code === last)) {
-        sel.value = last;
-        await selectGame(last);
-      }
+      if (last && state.gameList.games.some((g) => g.code === last)) await pickGame(last);
     }
   } catch (err) {
     gameStatus(esc(`載入失敗：${err.message}`), 'error');
@@ -308,10 +313,99 @@ function autoPickGame() {
   if (!state.gameList || !state.sheetName) return false;
   const key = sheetKey(state.sheetName);
   const game = state.gameList.games.find((g) => sheetKey(g.name) === key || g.folder === key);
-  if (!game || state.currentGame?.code === game.code) return Boolean(game);
-  $('gameSelect').value = game.code;
-  selectGame(game.code);
+  if (!game || state.gameCode === game.code) return Boolean(game);
+  pickGame(game.code);
   return true;
+}
+
+// --- Game picker: typing the first letters of a name (or its code) lists the games that start that way ---
+
+const searchKey = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const words = (s) => String(s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const gameText = (g) => `${g.name}（${g.code}）· ${g.version || '—'}`;
+const GAME_PLACEHOLDER = '輸入遊戲名稱或代碼的前幾個字';
+const picker = { matches: [], active: -1 };
+
+/**
+ * Games for what was typed, best first: the name starts with it, then each typed word starts a word of the
+ * name ("tree w" → Tree of Wild), then the code ("tw02" → S-TW02), the initials ("tow"), and anywhere in the name.
+ */
+function findGames(query) {
+  const games = state.gameList?.games || [];
+  const q = searchKey(query);
+  if (!q) return games;
+  const typed = words(query);
+  const scored = [];
+  for (const g of games) {
+    const name = searchKey(g.name);
+    const nameWords = words(g.name);
+    const codes = [searchKey(g.code), searchKey(g.code.split('-').pop()), searchKey(g.folder)];
+    let score = -1;
+    if (name.startsWith(q)) score = 0;
+    else if (typed.every((t) => nameWords.some((w) => w.startsWith(t)))) score = 1;
+    else if (codes.some((c) => c.startsWith(q))) score = 2;
+    else if (nameWords.map((w) => w[0]).join('').startsWith(q)) score = 3;
+    else if (name.includes(q) || codes.some((c) => c.includes(q))) score = 4;
+    if (score >= 0) scored.push({ g, score });
+  }
+  // A stable sort keeps the list order (newest version first) among equally good matches.
+  return scored.sort((a, b) => a.score - b.score).map((s) => s.g);
+}
+
+/** The game name with the typed text marked where it appears. */
+function markTyped(name, query) {
+  const q = query.trim();
+  const at = q ? name.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (at < 0) return esc(name);
+  return `${esc(name.slice(0, at))}<b>${esc(name.slice(at, at + q.length))}</b>${esc(name.slice(at + q.length))}`;
+}
+
+function openPicker(query) {
+  picker.matches = findGames(query);
+  const current = picker.matches.findIndex((g) => g.code === state.gameCode);
+  picker.active = query ? (picker.matches.length ? 0 : -1) : current;
+  const list = $('gameOptions');
+  list.innerHTML = picker.matches.length
+    ? picker.matches.map((g, i) => `
+      <li role="option" id="gameOpt${i}" data-code="${esc(g.code)}" aria-selected="${i === picker.active}">
+        <span class="combo-name">${markTyped(g.name, query)}</span>
+        <span class="combo-meta">${esc(g.code)} · ${esc(g.version || '—')}</span>
+      </li>`).join('')
+    : '<li class="combo-empty">找不到符合的遊戲</li>';
+  list.hidden = false;
+  $('gameSearch').setAttribute('aria-expanded', 'true');
+  moveActive(0);
+}
+
+function closePicker() {
+  const input = $('gameSearch');
+  $('gameOptions').hidden = true;
+  input.setAttribute('aria-expanded', 'false');
+  input.removeAttribute('aria-activedescendant');
+  input.placeholder = GAME_PLACEHOLDER;
+  const game = state.gameList?.games.find((g) => g.code === state.gameCode);
+  input.value = game ? gameText(game) : '';
+}
+
+function moveActive(step) {
+  const n = picker.matches.length;
+  if (!n) return;
+  picker.active = picker.active < 0 ? (step < 0 ? n - 1 : 0) : (picker.active + step + n) % n;
+  const items = $('gameOptions').querySelectorAll('[role="option"]');
+  items.forEach((li, i) => li.setAttribute('aria-selected', String(i === picker.active)));
+  const li = items[picker.active];
+  if (!li) return;
+  li.scrollIntoView({ block: 'nearest' });
+  $('gameSearch').setAttribute('aria-activedescendant', li.id);
+}
+
+async function pickGame(code) {
+  const changed = code !== state.gameCode;
+  state.gameCode = code;
+  closePicker();
+  // Still in the box after a choice: typing again replaces the name instead of adding to it.
+  if (document.activeElement === $('gameSearch')) $('gameSearch').select();
+  if (changed) await selectGame(code);
 }
 
 async function selectGame(code) {
@@ -329,7 +423,7 @@ async function selectGame(code) {
       resolved = await resolveGamePages(state.gameList.base, game, (m) => gameStatus(`<span class="spinner"></span> ${esc(m)}`));
       state.gamePages.set(code, resolved);
     }
-    if ($('gameSelect').value !== code) return; // another game was picked meanwhile
+    if (state.gameCode !== code) return; // another game was picked meanwhile
     const kinds = Object.keys(resolved.pages).sort((a, b) => (a === 'paytable' ? -1 : b === 'paytable' ? 1 : a.localeCompare(b)));
     const hasImages = Object.keys(resolved.images).length > 0;
     if (!kinds.length && !hasImages) throw new Error('遊戲程式裡找不到任何語言資源（paytable_xx_XX.html 或圖片）');
@@ -337,6 +431,7 @@ async function selectGame(code) {
     const prev = store.get('content', CONTENT_ALL);
     $('pageKind').innerHTML = [
       hasImages ? `<option value="${CONTENT_ALL}">全部字句（頁面＋文字資料＋圖片 OCR）</option>` : '',
+      `<option value="${CONTENT_LISTED}">只比對 Excel 上的字句（只改了少數字句時用）</option>`,
       `<option value="${CONTENT_NO_OCR}">頁面＋文字資料（不含圖片）</option>`,
       ...kinds.map((k) => `<option value="${esc(k)}">只有${esc(pageKindName(k))}</option>`),
       hasImages ? `<option value="${CONTENT_IMAGES}">只有遊戲內圖片文字（OCR）</option>` : '',
@@ -355,7 +450,11 @@ function contentPlan() {
   const { pages, images, texts } = state.currentGame;
   const content = $('pageKind').value;
   const kinds = Object.keys(pages);
-  if (content === CONTENT_ALL) return { pageKinds: kinds, includeTexts: true, includeImages: true, has: (c) => kinds.some((k) => pages[k][c]) || texts[c] || images[c]?.length };
+  const hasAny = (c) => kinds.some((k) => pages[k][c]) || texts[c] || images[c]?.length;
+  if (content === CONTENT_ALL) return { pageKinds: kinds, includeTexts: true, includeImages: true, has: hasAny };
+  if (content === CONTENT_LISTED) {
+    return { pageKinds: kinds, includeTexts: true, includeImages: Object.keys(images).length > 0, listedOnly: true, has: hasAny };
+  }
   if (content === CONTENT_NO_OCR) return { pageKinds: kinds, includeTexts: true, includeImages: false, has: (c) => kinds.some((k) => pages[k][c]) || texts[c] };
   if (content === CONTENT_IMAGES) return { pageKinds: [], includeTexts: false, includeImages: true, has: (c) => images[c]?.length };
   return { pageKinds: [content], includeTexts: false, includeImages: false, has: (c) => pages[content]?.[c] };
@@ -364,23 +463,28 @@ function contentPlan() {
 function fillGameLanguages() {
   const plan = contentPlan();
   store.set('content', $('pageKind').value);
-  const gameLangs = LANGUAGES.map((l) => l.code).filter((c) => plan.has(c));
   const excel = state.sheet?.languages || [];
+  // Checking only the Excel's lines needs a language the Excel has.
+  const gameLangs = LANGUAGES.map((l) => l.code).filter((c) => plan.has(c) && (!plan.listedOnly || excel.includes(c)));
   const inExcel = gameLangs.filter((c) => excel.includes(c));
   const prev = $('gameLang').value;
   $('gameLang').innerHTML = [
     inExcel.length && inExcel.length < gameLangs.length ? `<option value="*excel">Excel 內的語言（${inExcel.length}）</option>` : '',
-    `<option value="*">全部語言（${gameLangs.length}）</option>`,
+    `<option value="*">${plan.listedOnly ? 'Excel 內的語言' : '全部語言'}（${gameLangs.length}）</option>`,
     langOptions(gameLangs, prev),
   ].join('');
   if ([...$('gameLang').options].some((o) => o.value === prev)) $('gameLang').value = prev;
   $('gameLang').disabled = !gameLangs.length;
-  const available = gameLangs;
   const lacking = excel.filter((c) => !plan.has(c));
-  let msg = `遊戲有 ${gameLangs.length} 種語言`;
-  if (lacking.length) msg += `；Excel 有但遊戲沒有：${lacking.map((c) => esc(languageName(c))).join('、')}`;
-  if (plan.includeImages) msg += '<br><span class="hint-text">圖片文字用 OCR 辨識：第一次會下載辨識模型，每種語言約 20–60 秒</span>';
-  gameStatus(msg, available.length ? 'ok' : 'error');
+  let msg;
+  if (plan.listedOnly && !state.sheet?.rows.length) msg = '請先在左邊上傳 Excel：這個選項只比對 Excel 上列出的字句';
+  else {
+    msg = `遊戲有 ${LANGUAGES.filter((l) => plan.has(l.code)).length} 種語言`;
+    if (lacking.length) msg += `；Excel 有但遊戲沒有：${lacking.map((c) => esc(languageName(c))).join('、')}`;
+    if (plan.listedOnly) msg += '<br><span class="hint-text">只列出 Excel 上的字句；頁面文字都找到時不跑圖片 OCR，比較快</span>';
+    else if (plan.includeImages) msg += '<br><span class="hint-text">圖片文字用 OCR 辨識：第一次會下載辨識模型，每種語言約 20–60 秒</span>';
+  }
+  gameStatus(msg, gameLangs.length ? 'ok' : 'error');
   updateRunButton();
 }
 
@@ -424,7 +528,16 @@ function buildJobs() {
       href: resolved.pages.paytable?.[code] || Object.values(resolved.pages).map((p) => p[code]).find(Boolean),
       label,
       heavy: plan.includeImages,
-      load: (onProgress) => collectGameStrings(resolved, code, { ...plan, onProgress }),
+      listed: Boolean(plan.listedOnly),
+      load: async (onProgress) => {
+        if (!plan.listedOnly || !plan.includeImages) return collectGameStrings(resolved, code, { ...plan, onProgress });
+        // A few Excel lines to check: OCR (the slow part) runs only when the page text leaves some unanswered.
+        const lines = await collectGameStrings(resolved, code, { ...plan, includeImages: false, onProgress });
+        const open = compareLanguage(sheetOrEmpty(), code, lines, options()).results.filter((r) => !SETTLED.has(r.status)).length;
+        if (!open) return lines;
+        onProgress(`頁面文字有 ${open} 句未對上，讀取圖片文字…`);
+        return [...lines, ...await collectGameStrings(resolved, code, { pageKinds: [], includeTexts: false, includeImages: true, onProgress })];
+      },
     }));
   }
   if (state.tab === 'url') {
@@ -472,6 +585,7 @@ async function run() {
   state.runs = jobs.map((j) => ({ ...j, state: 'loading', progress: '', lines: null, result: null, error: null }));
   state.selected = 0;
   state.filter = 'all';
+  state.listed = jobs.some((j) => j.listed);
   state.view = 'game';
   state.gameFilter = 'all';
   renderSummary();
@@ -546,13 +660,22 @@ function lineCounts(run) {
   return c;
 }
 
+/** Counts of a run of only the Excel's lines: one per Excel line, not per game line. */
+function rowCounts(run) {
+  const c = run.result.counts;
+  return { lines: run.result.results.length - c.covered, match: c.match, bad: c.diff + c.outdated, check: c.check, minor: c.minor, notFound: c.missing };
+}
+
+const runCounts = (run) => (run.listed ? rowCounts(run) : lineCounts(run));
+
 function verdict(run) {
   if (!run.result.results.length) return '<span class="badge muted">Excel 無此語言</span>';
-  const c = lineCounts(run);
+  const c = runCounts(run);
   if (c.bad) return `<span class="badge bad">有 ${c.bad} 處錯誤</span>`;
   if (c.check) return `<span class="badge warn">${c.check} 處需看圖確認</span>`;
   if (c.minor) return `<span class="badge warn">${c.minor} 處輕微差異</span>`;
-  if (c.notFound) return `<span class="badge muted">Excel 有 ${c.notFound} 句遊戲裡找不到</span>`;
+  // Checking a few changed lines, one the game lacks is the finding (not deployed yet).
+  if (c.notFound) return run.listed ? `<span class="badge warn">${c.notFound} 句遊戲裡找不到</span>` : `<span class="badge muted">Excel 有 ${c.notFound} 句遊戲裡找不到</span>`;
   return '<span class="badge ok">全部正確</span>';
 }
 
@@ -561,22 +684,26 @@ function numCell(n, tone, title = '') {
 }
 
 function renderSummary() {
+  const { listed } = state;
+  const span = listed ? 7 : 8;
   const rows = state.runs.map((r, i) => {
     const lang = `<td class="lang-cell"><strong>${esc(languageName(r.code))}</strong><code>${esc(r.code)}</code></td>`;
     const src = r.href
       ? `<td class="src"><a href="${esc(r.href)}" target="_blank" rel="noopener" title="${esc(r.href)}">${esc(r.label === r.href ? r.href.split('/').pop() : r.label)}</a></td>`
       : `<td class="src" title="${esc(r.label)}">${esc(r.label)}</td>`;
-    if (r.state === 'loading') return `<tr data-run="${i}">${lang}<td colspan="8"><span class="spinner"></span> ${esc(r.progress || '讀取中…')}</td>${src}</tr>`;
-    if (r.state === 'error') return `<tr data-run="${i}">${lang}<td colspan="8" class="err">讀取失敗：${esc(r.error)}</td>${src}</tr>`;
-    const c = lineCounts(r);
+    if (r.state === 'loading') return `<tr data-run="${i}">${lang}<td colspan="${span}"><span class="spinner"></span> ${esc(r.progress || '讀取中…')}</td>${src}</tr>`;
+    if (r.state === 'error') return `<tr data-run="${i}">${lang}<td colspan="${span}" class="err">讀取失敗：${esc(r.error)}</td>${src}</tr>`;
+    const c = runCounts(r);
     const ocr = r.lines.filter((l) => l.ocr).length;
-    return `<tr data-run="${i}" class="${i === state.selected ? 'selected' : ''}">${lang}<td>${verdict(r)}</td>
-      <td class="num" title="${ocr ? `其中 ${ocr} 句來自圖片 OCR` : ''}">${c.lines}${ocr ? `<span class="ocr-n">（圖 ${ocr}）</span>` : ''}</td>
+    const total = listed
+      ? `<td class="num">${c.lines}</td>`
+      : `<td class="num" title="${ocr ? `其中 ${ocr} 句來自圖片 OCR` : ''}">${c.lines}${ocr ? `<span class="ocr-n">（圖 ${ocr}）</span>` : ''}</td>`;
+    return `<tr data-run="${i}" class="${i === state.selected ? 'selected' : ''}">${lang}<td>${verdict(r)}</td>${total}
       ${numCell(c.match, 'ok')}${numCell(c.bad, 'bad')}${numCell(c.check, 'warn')}${numCell(c.minor, 'warn')}
-      ${numCell(c.unlisted, '', '遊戲裡有、Excel 沒有對應的句子')}${numCell(c.notFound, 'warn', 'Excel 有、遊戲裡找不到的句子')}${src}</tr>`;
+      ${listed ? '' : numCell(c.unlisted, '', '遊戲裡有、Excel 沒有對應的句子')}${numCell(c.notFound, 'warn', 'Excel 有、遊戲裡找不到的句子')}${src}</tr>`;
   }).join('');
   $('summary').innerHTML = `<table>
-    <thead><tr><th>語言</th><th>結果</th><th class="num">遊戲字句</th><th class="num">相符</th><th class="num">錯誤</th><th class="num">看圖確認</th><th class="num">空白/標點</th><th class="num">Excel 未列出</th><th class="num">Excel 找不到</th><th>來源</th></tr></thead>
+    <thead><tr><th>語言</th><th>結果</th><th class="num">${listed ? 'Excel 字句' : '遊戲字句'}</th><th class="num">相符</th><th class="num">錯誤</th><th class="num">看圖確認</th><th class="num">空白/標點</th>${listed ? '' : '<th class="num">Excel 未列出</th>'}<th class="num">${listed ? '遊戲找不到' : 'Excel 找不到'}</th><th>來源</th></tr></thead>
     <tbody>${rows}</tbody></table>`;
 }
 
@@ -628,7 +755,11 @@ function renderPage(r, run) {
     const text = p.before + p.ops.filter(([t]) => t !== '-').map(([, s]) => s).join('') + p.after;
     return `<span class="weak-label">最接近的文字（相似度低，可能不是同一句）</span>${lineImage(line, 'ocr-img weak')}<span class="weak">${esc(text)}</span>${sourceTag(line)}`;
   }
-  return `${lineImage(line)}${p.ocr ? '<span class="ocr-tag">OCR</span>' : ''}${renderMatchedText(p, true)}${sourceTag(line)}`;
+  // With no game-order view to correct OCR in, a misread can be fixed here.
+  const edit = run.listed && line?.ocr
+    ? `<input class="ocr-edit" data-line="${p.line}" value="${esc(line.text)}" aria-label="OCR 辨識文字，可修正" title="OCR 辨識結果，認錯可直接修改">`
+    : '';
+  return `${lineImage(line)}${p.ocr ? '<span class="ocr-tag">OCR</span>' : ''}${renderMatchedText(p, true)}${edit}${sourceTag(line)}`;
 }
 
 function renderNotes(notes) {
@@ -764,16 +895,18 @@ function renderDetail() {
     return;
   }
   const hasRows = run.result.results.length > 0;
-  const view = hasRows ? state.view : 'game';
+  // Checking only the Excel's lines shows just those lines. In game order, a game sentence the short
+  // Excel lacks would be paired with a similar listed one and look like an error.
+  const view = run.listed ? 'excel' : hasRows ? state.view : 'game';
   $('detail').innerHTML = `
     <div class="detail-head">
       <h3>${esc(languageName(run.code))}（${esc(run.code)}）${state.sheetName ? `· ${esc(state.sheetName)}` : ''}</h3>
       ${run.href ? `<a href="${esc(run.href)}" target="_blank" rel="noopener">${esc(run.href)}</a>` : `<span class="meta">${esc(run.label)}</span>`}
     </div>
-    <div class="view-tabs" role="tablist">
+    ${run.listed ? '' : `<div class="view-tabs" role="tablist">
       <button type="button" role="tab" data-view="game" aria-selected="${view === 'game'}">遊戲字句（逐句比對）<span class="n">${listedLines(run).length}</span></button>
       <button type="button" role="tab" data-view="excel" aria-selected="${view === 'excel'}" ${hasRows ? '' : 'disabled'}>依 Excel 列<span class="n">${run.result.results.length}</span></button>
-    </div>
+    </div>`}
     ${view === 'game' ? renderGameView(run) : renderExcelView(run)}`;
 }
 
@@ -804,18 +937,48 @@ function stringMatrix(runs) {
   return [header, ...keys.map((k) => { const t = table.get(k); return [t.kind, t.source, t.n, ...runs.map((r) => t.byLang[r.code] || '')]; })];
 }
 
+/** A run of only the Excel's lines, per language: each Excel line and the game text that answers it. */
+function excelRowsSheet(r) {
+  const rows = [['Excel 檔案', '分頁', 'Excel 列', '英文原文', 'Excel 正確答案', '結果', '遊戲字句', '遊戲來源', '相似度', '備註']];
+  for (const x of r.result.results) {
+    const line = x.page && !x.page.weak ? r.lines[x.page.line] : null;
+    const where = line ? [SOURCE_KINDS[line.kind], line.source].filter(Boolean).join(' · ') : '';
+    rows.push([x.origin?.file || '', x.origin?.sheetName || '', x.rowNumber, x.english, x.expected,
+      x.status === 'missing' ? '遊戲找不到' : STATUS[x.status].label, line ? line.text : '', where,
+      line ? `${Math.round(x.similarity * 100)}%` : '', x.notes.join('\n')]);
+  }
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet['!cols'] = [{ wch: 24 }, { wch: 18 }, { wch: 8 }, { wch: 40 }, { wch: 50 }, { wch: 12 }, { wch: 50 }, { wch: 28 }, { wch: 7 }, { wch: 40 }];
+  return sheet;
+}
+
 function exportReport() {
   const wb = XLSX.utils.book_new();
   const done = state.runs.filter((r) => r.result);
-  const summary = [['語言', '代碼', '遊戲字句', '其中圖片 OCR', '相符', '錯誤', '需看圖確認', '空白/標點差異', 'Excel 未列出', 'Excel 有但遊戲找不到', '來源']];
+  const { listed } = state;
+  const summary = [listed
+    ? ['語言', '代碼', 'Excel 字句', '相符', '錯誤', '需看圖確認', '空白/標點差異', '遊戲找不到', '來源']
+    : ['語言', '代碼', '遊戲字句', '其中圖片 OCR', '相符', '錯誤', '需看圖確認', '空白/標點差異', 'Excel 未列出', 'Excel 有但遊戲找不到', '來源']];
   for (const r of state.runs) {
-    if (!r.result) { summary.push([languageName(r.code), r.code, '', '', '', '', '', '', '', '', `讀取失敗：${r.error}`]); continue; }
-    const c = lineCounts(r);
-    summary.push([languageName(r.code), r.code, c.lines, r.lines.filter((l) => l.ocr).length, c.match, c.bad, c.check, c.minor, c.unlisted, c.notFound, r.href || r.label]);
+    if (!r.result) { summary.push([languageName(r.code), r.code, ...Array(summary[0].length - 3).fill(''), `讀取失敗：${r.error}`]); continue; }
+    const c = runCounts(r);
+    summary.push(listed
+      ? [languageName(r.code), r.code, c.lines, c.match, c.bad, c.check, c.minor, c.notFound, r.href || r.label]
+      : [languageName(r.code), r.code, c.lines, r.lines.filter((l) => l.ocr).length, c.match, c.bad, c.check, c.minor, c.unlisted, c.notFound, r.href || r.label]);
   }
   const ws = XLSX.utils.aoa_to_sheet(summary);
-  ws['!cols'] = [{ wch: 10 }, { wch: 8 }, { wch: 9 }, { wch: 12 }, { wch: 7 }, { wch: 7 }, { wch: 11 }, { wch: 13 }, { wch: 12 }, { wch: 18 }, { wch: 80 }];
+  ws['!cols'] = listed
+    ? [{ wch: 10 }, { wch: 8 }, { wch: 10 }, { wch: 7 }, { wch: 7 }, { wch: 11 }, { wch: 13 }, { wch: 11 }, { wch: 80 }]
+    : [{ wch: 10 }, { wch: 8 }, { wch: 9 }, { wch: 12 }, { wch: 7 }, { wch: 7 }, { wch: 11 }, { wch: 13 }, { wch: 12 }, { wch: 18 }, { wch: 80 }];
   XLSX.utils.book_append_sheet(wb, ws, '總覽');
+
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  const name = (state.sheetName || state.currentGame?.game.name || '遊戲字句').replace(/[\\/:*?"<>|]/g, '_');
+  if (listed) {
+    for (const r of done) XLSX.utils.book_append_sheet(wb, excelRowsSheet(r), `${languageName(r.code)} ${r.code}`.slice(0, 31));
+    XLSX.writeFile(wb, `比對結果_Excel字句_${name}_${stamp}.xlsx`);
+    return;
+  }
 
   const matrix = XLSX.utils.aoa_to_sheet(stringMatrix(done));
   matrix['!cols'] = [{ wch: 9 }, { wch: 34 }, { wch: 5 }, ...done.map(() => ({ wch: 40 }))];
@@ -843,8 +1006,6 @@ function exportReport() {
     sheet['!cols'] = [{ wch: 6 }, { wch: 9 }, { wch: 28 }, { wch: 50 }, { wch: 12 }, { wch: 50 }, { wch: 24 }, { wch: 18 }, { wch: 8 }, { wch: 40 }, { wch: 40 }];
     XLSX.utils.book_append_sheet(wb, sheet, `${languageName(r.code)} ${r.code}`.slice(0, 31));
   }
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-  const name = (state.sheetName || state.currentGame?.game.name || '遊戲字句').replace(/[\\/:*?"<>|]/g, '_');
   XLSX.writeFile(wb, `${state.sheet?.rows.length ? '比對結果' : '遊戲字句'}_${name}_${stamp}.xlsx`);
 }
 
@@ -893,7 +1054,37 @@ function init() {
   document.querySelectorAll('.tabs [role="tab"]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
   $('loadList').addEventListener('click', loadList);
   $('listUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadList(); });
-  $('gameSelect').addEventListener('change', (e) => selectGame(e.target.value));
+  const search = $('gameSearch');
+  // Focusing empties the box for typing; the current game stays visible as the placeholder.
+  search.addEventListener('focus', () => {
+    const current = state.gameList?.games.find((g) => g.code === state.gameCode);
+    search.placeholder = current ? gameText(current) : GAME_PLACEHOLDER;
+    search.value = '';
+    openPicker('');
+  });
+  search.addEventListener('input', () => openPicker(search.value));
+  search.addEventListener('blur', closePicker);
+  search.addEventListener('keydown', (e) => {
+    const open = !$('gameOptions').hidden;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (open) moveActive(e.key === 'ArrowDown' ? 1 : -1);
+      else openPicker('');
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const game = picker.matches[picker.active];
+      if (open && game) pickGame(game.code);
+    } else if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      search.blur();
+    }
+  });
+  // mousedown, not click: the input keeps focus, so the list is still there when the choice lands.
+  $('gameOptions').addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const li = e.target.closest('[data-code]');
+    if (li) pickGame(li.dataset.code);
+  });
   $('pageKind').addEventListener('change', fillGameLanguages);
   $('gameLang').addEventListener('change', updateRunButton);
   $('urlInput').addEventListener('input', updateRunButton);
