@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {
   parseHeader, parseSheet, extractSegments, compareLanguage, alignInside, graphemes, findRepeats, detectLanguageFromUrl, sheetKey,
-  joinBrokenLines, combineSheets,
+  joinBrokenLines, combineSheets, columnName,
 } from '../public/compare.js';
 
 const XLSX = vm.runInThisContext(`(function(){${fs.readFileSync(new URL('../public/vendor/xlsx.full.min.js', import.meta.url), 'utf8')}\n;return XLSX;})()`);
@@ -67,6 +67,15 @@ test('flags a page that still shows the original translation instead of the revi
   const out = compareLanguage(sheet, 'th_TH', ['หมุนฟรี']);
   assert.equal(out.results[0].status, 'outdated');
   assert.equal(out.lineResults[0].status, 'outdated');
+  assert.ok(out.lineResults[0].notes.some((n) => n.includes('B2（Thai）') && n.includes('C2（TH (revised)）')));
+});
+
+test('names the cell each Excel answer comes from, e.g. C2 for the revised column', () => {
+  assert.deepEqual([0, 1, 25, 26, 27, 51, 52, 701, 702].map(columnName), ['A', 'B', 'Z', 'AA', 'AB', 'AZ', 'BA', 'ZZ', 'AAA']);
+  const sheet = sheetOf([['Free Spins', 'หมุนฟรี', 'ฟรีสปิน'], ['Start', 'เริ่ม', '']]);
+  const out = compareLanguage(sheet, 'th_TH', []);
+  assert.deepEqual(out.results.map((r) => r.cell), ['C2', 'B3']);
+  assert.deepEqual(compareLanguage(sheet, 'en_US', []).results.map((r) => r.cell), ['A2', 'A3']);
 });
 
 test('sentences are compared whole: a phrase inside a longer line is not a match', () => {
@@ -215,7 +224,7 @@ test('several Excel sheets combine into one reference', () => {
   assert.deepEqual(out.results.map((r) => [r.origin.file, r.rowNumber, r.status]), [
     ['v137.xlsx', 2, 'match'], ['v137.xlsx', 3, 'match'], ['v136.xlsx', 3, 'covered'], ['v136.xlsx', 4, 'match'],
   ]);
-  assert.deepEqual(out.results[1].alsoIn, [{ file: 'v136.xlsx', sheetName: 'Tree of Wild', rowNumber: 2 }]);
+  assert.deepEqual(out.results[1].alsoIn, [{ file: 'v136.xlsx', sheetName: 'Tree of Wild', rowNumber: 2, cell: 'B2' }]);
   // "Free Spins" is translated differently in the two files: both rows say so.
   assert.ok(out.results[0].notes.some((n) => n.includes('หมุนฟรี') && n.includes('v136.xlsx')));
   assert.ok(out.results[2].notes.some((n) => n.includes('ฟรีสปิน') && n.includes('v137.xlsx')));
@@ -233,4 +242,17 @@ test('detects the language from page URLs and file names', () => {
 test('matches sheet names to games', () => {
   assert.equal(sheetKey('FS - Tree of Wild'), sheetKey('Tree of Wild'));
   assert.equal(sheetKey('FS - Cat Gold Rush'), 'catgoldrush');
+});
+
+test('the cells named for the real workbook hold the expected text', { skip: noExcel }, () => {
+  const wb = XLSX.read(fs.readFileSync(EXCEL_FIXTURE));
+  const ws = wb.Sheets['FS - Tree of Wild'];
+  const range = XLSX.utils.decode_range(ws['!ref']);
+  range.s = { r: 0, c: 0 };
+  const sheet = parseSheet(XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, range: XLSX.utils.encode_range(range) }));
+  for (const code of ['th_TH', 'ja_JP', 'en_US']) {
+    const { results } = compareLanguage(sheet, code, []);
+    assert.ok(results.length > 5, code);
+    for (const r of results) assert.equal(String(ws[r.cell]?.w ?? ws[r.cell]?.v ?? '').trim(), r.expected, `${code} ${r.cell}`);
+  }
 });

@@ -73,13 +73,15 @@ export function parseSheet(aoa) {
       const value = String(line[col.index] ?? '').trim();
       if (!value) continue;
       any = true;
-      cells[col.code] ??= { original: '', revised: '', originalHeader: '', revisedHeader: '' };
+      cells[col.code] ??= { original: '', revised: '', originalHeader: '', revisedHeader: '', originalColumn: null, revisedColumn: null };
       if (col.revised) {
         cells[col.code].revised = value;
         cells[col.code].revisedHeader = col.header;
+        cells[col.code].revisedColumn = col.index;
       } else {
         cells[col.code].original = value;
         cells[col.code].originalHeader = col.header;
+        cells[col.code].originalColumn = col.index;
       }
     }
     if (any) rows.push({ rowNumber: r + 1, cells });
@@ -114,6 +116,16 @@ export function hasRevisedColumn(sheet, code) {
   return sheet.columns.some((c) => c.code === code && c.revised);
 }
 
+/** Excel's letters for a 0-based column: 0 → A, 25 → Z, 26 → AA. */
+export function columnName(index) {
+  let name = '';
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+  return name;
+}
+
+/** Where a value sits in the sheet, e.g. D20; just the row when the column is not known. */
+export const cellName = (column, rowNumber) => (column == null ? String(rowNumber) : `${columnName(column)}${rowNumber}`);
+
 /** The text a page should show for this row: the revised translation wins over the original. */
 export function expectedFor(row, code) {
   const cell = row.cells[code];
@@ -124,8 +136,10 @@ export function expectedFor(row, code) {
     text,
     source: cell.revised ? 'revised' : 'original',
     header: cell.revised ? cell.revisedHeader : cell.originalHeader,
+    cell: cellName(cell.revised ? cell.revisedColumn : cell.originalColumn, row.rowNumber),
     original: cell.original,
     originalHeader: cell.originalHeader,
+    originalCell: cellName(cell.originalColumn, row.rowNumber),
   };
 }
 
@@ -504,7 +518,7 @@ export function compareLanguage(sheet, code, lines, options = {}) {
     const exp = expectedFor(row, code);
     if (!en || !exp || !row.origin) continue;
     if (!byEnglish.has(en)) byEnglish.set(en, []);
-    byEnglish.get(en).push({ row, text: normalize(exp.text) });
+    byEnglish.get(en).push({ row, text: normalize(exp.text), cell: exp.cell });
   }
   const results = [];
   const entries = [];
@@ -514,12 +528,13 @@ export function compareLanguage(sheet, code, lines, options = {}) {
     if (!exp) continue;
     const english = row.cells.en_US?.revised || row.cells.en_US?.original || '';
     const repeatKey = `${normalize(english, { ignoreCase: true })}\u0000${normalize(exp.text)}`;
-    if (row.origin && firstOf.has(repeatKey)) { firstOf.get(repeatKey).alsoIn.push(row.origin); continue; }
+    if (row.origin && firstOf.has(repeatKey)) { firstOf.get(repeatKey).alsoIn.push({ ...row.origin, cell: exp.cell }); continue; }
     const r = {
       id: row.id ?? row.rowNumber,
       origin: row.origin || null,
       alsoIn: [],
       rowNumber: row.rowNumber,
+      cell: exp.cell, // where the expected answer sits, e.g. D20
       tier: tierOf(row),
       english,
       expected: exp.text,
@@ -527,6 +542,7 @@ export function compareLanguage(sheet, code, lines, options = {}) {
       header: exp.header,
       original: exp.original,
       originalHeader: exp.originalHeader,
+      originalCell: exp.originalCell,
       status: 'missing',
       similarity: 0,
       expectedOps: [['=', exp.text]],
@@ -536,7 +552,7 @@ export function compareLanguage(sheet, code, lines, options = {}) {
     for (const rep of findRepeats(exp.text, code)) r.notes.push(`Excel 內疑似重複字：「${rep}」`);
     for (const other of byEnglish.get(normalize(english, { ignoreCase: true })) || []) {
       if (other.row === row || other.row.origin.file === row.origin?.file || other.text === normalize(exp.text)) continue;
-      r.notes.push(`另一份 Excel 的翻譯不同：「${other.text}」（${other.row.origin.file} 第 ${other.row.rowNumber} 列）`);
+      r.notes.push(`另一份 Excel 的翻譯不同：「${other.text}」（${other.row.origin.file} ${other.cell}）`);
     }
     if (row.origin) firstOf.set(repeatKey, r);
     results.push(r);
@@ -660,9 +676,9 @@ export function compareLanguage(sheet, code, lines, options = {}) {
     const { unit, entry } = chosen;
     const notes = [];
     if (unit.pair) notes.push('這句在遊戲裡分成兩行');
-    if (entry.pair) notes.push(`Excel 第 ${entry.rows.map((r) => r.rowNumber).join('、')} 列在遊戲裡是同一行`);
+    if (entry.pair) notes.push(`Excel ${entry.rows.map((r) => r.cell).join('、')} 在遊戲裡是同一行`);
     if (chosen.status === 'minor') notes.push('文字相同，只有空白、引號或全形/半形標點不同');
-    if (chosen.status === 'outdated') notes.push(`遊戲裡是「${entry.rows[0].originalHeader}」欄的舊翻譯，應更新為「${entry.rows[0].header}」`);
+    if (chosen.status === 'outdated') notes.push(`遊戲裡是 ${entry.rows[0].originalCell}（${entry.rows[0].originalHeader}）的舊翻譯，應更新為 ${entry.rows[0].cell}（${entry.rows[0].header}）`);
     if (chosen.status === 'check') notes.push('OCR 讀到的字和 Excel 不完全一樣，可能是辨識誤差；請看縮圖，若圖片正確可直接修正辨識文字');
     if (chosen.alt) notes.push('採用這張圖的另一種 OCR 辨識結果');
     if (chosen.status === 'diff' && stripThousands(norm(entry.text)) === stripThousands(norm(item.text))) notes.push('只有數字的千分位符號不同（例如 2.000 / 2 000 / 2,000）');
@@ -703,7 +719,7 @@ export function compareLanguage(sheet, code, lines, options = {}) {
     const by = r.english && answeredEnglish.get(normalize(r.english, { ignoreCase: true }));
     if (by && by !== r) {
       r.status = 'covered';
-      r.notes.push(`遊戲這句已用「${by.origin?.file || ''}」第 ${by.rowNumber} 列比對`);
+      r.notes.push(`遊戲這句已用「${by.origin?.file || ''}」${by.cell} 比對`);
       continue;
     }
     const weak = entries.find((e) => e.rows[0] === r)?.weak;

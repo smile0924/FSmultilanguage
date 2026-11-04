@@ -71,6 +71,17 @@ const state = {
 // Step 1: reference workbooks
 
 let nextWorkbookId = 1;
+
+/** A sheet's cells as rows read from A1, so row and column indexes match Excel's own (D20 is row 20, column D). */
+function sheetRows(ws) {
+  const opts = { header: 1, defval: '', raw: false };
+  if (ws?.['!ref']) {
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    range.s = { r: 0, c: 0 };
+    opts.range = XLSX.utils.encode_range(range);
+  }
+  return XLSX.utils.sheet_to_json(ws, opts);
+}
 const pickId = (wb, sheetName) => `${wb.id}|${sheetName}`;
 const gameLabel = (sheetName) => sheetName.replace(/^\s*fs\s*[-–:]\s*/i, '').trim() || sheetName;
 
@@ -81,7 +92,7 @@ async function addWorkbooks(files) {
       const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
       const sheets = wb.SheetNames.map((name) => ({
         name,
-        parsed: parseSheet(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', raw: false })),
+        parsed: parseSheet(sheetRows(wb.Sheets[name])),
       }));
       // Two files may share a name (say from two folders); both are kept and told apart by a number.
       let name = file.name;
@@ -255,7 +266,7 @@ function rowTag(r) {
   return gameLabel(r.origin.sheetName);
 }
 
-const rowLabel = (r) => (rowTag(r) ? `${rowTag(r)} · ${r.rowNumber}` : String(r.rowNumber));
+const rowLabel = (r) => (rowTag(r) ? `${rowTag(r)} · ${r.cell ?? r.rowNumber}` : String(r.cell ?? r.rowNumber));
 
 // ---------------------------------------------------------------------------
 // Step 2: what to compare against
@@ -903,8 +914,8 @@ function renderNotes(notes) {
 
 function rowTitle(r) {
   if (!r.origin) return '';
-  const also = r.alsoIn.length ? `\n也在：${r.alsoIn.map((o) => `${o.file} › ${o.sheetName} 第 ${o.rowNumber} 列`).join('、')}` : '';
-  return `${r.origin.file} › ${r.origin.sheetName} 第 ${r.rowNumber} 列${also}`;
+  const also = r.alsoIn.length ? `\n也在：${r.alsoIn.map((o) => `${o.file} › ${o.sheetName} ${o.cell ?? `第 ${o.rowNumber} 列`}`).join('、')}` : '';
+  return `${r.origin.file} › ${r.origin.sheetName} ${r.cell}（${r.header} 欄，第 ${r.rowNumber} 列）${also}`;
 }
 
 // --- Game view: every game string in order, answered by the Excel ---------------------------------
@@ -1006,7 +1017,7 @@ function renderExcelView(run) {
   const body = list.map((r) => {
     const st = STATUS[r.status];
     return `<tr class="tone-${st.tone}">
-      <td class="c-row" data-label="Excel 列"${r.origin ? ` title="${esc(rowTitle(r))}"` : ''}>${r.rowNumber}${rowTag(r) ? `<span class="row-src">${esc(rowTag(r))}</span>` : ''}</td>
+      <td class="c-row" data-label="Excel 儲存格"${r.origin ? ` title="${esc(rowTitle(r))}"` : ''}>${esc(r.cell ?? r.rowNumber)}${rowTag(r) ? `<span class="row-src">${esc(rowTag(r))}</span>` : ''}</td>
       <td class="c-status" data-label="狀態"><span class="badge ${st.tone}">${esc(r.status === 'missing' ? '遊戲找不到' : st.label)}</span>${renderNotes(r.notes)}</td>
       <td class="en" data-label="英文原文">${esc(r.english)}</td>
       <td class="text" data-label="Excel 預期">${r.source === 'revised' ? `<span class="src-tag">${esc(r.header)}</span><br>` : ''}${renderExpected(r)}</td>
@@ -1018,7 +1029,7 @@ function renderExcelView(run) {
     <div class="filters" role="group" aria-label="篩選">${filters}</div>
     <div class="rows">
       ${list.length ? `<table>
-        <thead><tr><th class="c-row">列</th><th class="c-status">狀態</th><th>英文原文</th><th>Excel 預期</th><th>遊戲實際</th><th class="c-sim">相似度</th></tr></thead>
+        <thead><tr><th class="c-row" title="Excel 預期答案所在的儲存格">儲存格</th><th class="c-status">狀態</th><th>英文原文</th><th>Excel 預期</th><th>遊戲實際</th><th class="c-sim">相似度</th></tr></thead>
         <tbody>${body}</tbody></table>` : `<p class="empty">${result.results.length ? '沒有符合篩選的項目' : 'Excel 這個分頁沒有此語言的內容'}</p>`}
     </div>`;
 }
@@ -1074,11 +1085,11 @@ function stringMatrix(runs) {
 
 /** A run of only the Excel's lines, per language: each Excel line and the game text that answers it. */
 function excelRowsSheet(r) {
-  const rows = [['Excel 檔案', '分頁', 'Excel 列', '英文原文', 'Excel 正確答案', '結果', '遊戲字句', '遊戲來源', '相似度', '備註']];
+  const rows = [['Excel 檔案', '分頁', 'Excel 儲存格', '英文原文', 'Excel 正確答案', '結果', '遊戲字句', '遊戲來源', '相似度', '備註']];
   for (const x of r.result.results) {
     const line = x.page && !x.page.weak ? r.lines[x.page.line] : null;
     const where = line ? [SOURCE_KINDS[line.kind], line.source].filter(Boolean).join(' · ') : '';
-    rows.push([x.origin?.file || '', x.origin?.sheetName || '', x.rowNumber, x.english, x.expected,
+    rows.push([x.origin?.file || '', x.origin?.sheetName || '', x.cell ?? x.rowNumber, x.english, x.expected,
       x.status === 'missing' ? '遊戲找不到' : STATUS[x.status].label, line ? line.text : '', where,
       line ? `${Math.round(x.similarity * 100)}%` : '', x.notes.join('\n')]);
   }
@@ -1122,20 +1133,20 @@ function exportReport() {
 
   // Per language: every game string in order with its Excel answer, then the Excel lines the game lacks.
   for (const r of done) {
-    const rows = [['序號', '類型', '遊戲來源', '遊戲字句', '結果', 'Excel 正確答案', 'Excel 檔案', '分頁', 'Excel 列', '英文原文', '備註']];
+    const rows = [['序號', '類型', '遊戲來源', '遊戲字句', '結果', 'Excel 正確答案', 'Excel 檔案', '分頁', 'Excel 儲存格', '英文原文', '備註']];
     for (const g of gameLines(r)) {
       const notes = [...(g.lr?.notes || []), ...g.rows.flatMap((x) => x.notes.filter((n) => n.startsWith('Excel 內疑似') || n.startsWith('另一份')))];
       if (g.rows.some((x) => state.primaryName && x.origin && x.origin.file !== state.primaryName)) notes.unshift('主要 Excel 沒有這句，答案來自其他檔案');
       if (g.line.ocr) notes.unshift(`圖片 OCR（信心 ${g.line.confidence}%${g.line.edited ? '，已手動修正' : ''}）`);
       const join = (f) => g.rows.map(f).join('\n');
       rows.push([g.n, SOURCE_KINDS[g.line.kind] || '', g.line.source || '', g.line.text, LINE_STATUS[g.status].label,
-        join((x) => x.expected), join((x) => x.origin?.file || ''), join((x) => x.origin?.sheetName || ''), join((x) => x.rowNumber), join((x) => x.english), notes.join('\n')]);
+        join((x) => x.expected), join((x) => x.origin?.file || ''), join((x) => x.origin?.sheetName || ''), join((x) => x.cell ?? x.rowNumber), join((x) => x.english), notes.join('\n')]);
     }
     const missing = r.result.results.filter((x) => x.status === 'missing');
     if (missing.length) {
       rows.push([], ['Excel 有、但遊戲裡找不到']);
       for (const x of missing) {
-        rows.push(['', '', '', '', '遊戲找不到', x.expected, x.origin?.file || '', x.origin?.sheetName || '', x.rowNumber, x.english, x.notes.join('\n')]);
+        rows.push(['', '', '', '', '遊戲找不到', x.expected, x.origin?.file || '', x.origin?.sheetName || '', x.cell ?? x.rowNumber, x.english, x.notes.join('\n')]);
       }
     }
     const sheet = XLSX.utils.aoa_to_sheet(rows);
