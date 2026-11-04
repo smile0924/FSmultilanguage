@@ -737,9 +737,16 @@ export function compareLanguage(sheet, code, lines, options = {}) {
   };
 }
 
+/**
+ * The language a page URL or file name names: paytable_th_TH.x.html, /th_TH/, ?language=th_TH,
+ * th-TH. Only the 15 known codes count, so hashes and folder names never match.
+ */
 export function detectLanguageFromUrl(url) {
-  const m = /[_\-/.]([a-z]{2}_[A-Z]{2})(?=[._\-/]|$)/.exec(String(url));
-  return m && LANG_BY_CODE.has(m[1]) ? m[1] : null;
+  for (const m of String(url).matchAll(/(?:^|[_\-/.=?&])([a-z]{2})[_-]([a-z]{2})(?=[._\-/&#?]|$)/gi)) {
+    const code = `${m[1].toLowerCase()}_${m[2].toUpperCase()}`;
+    if (LANG_BY_CODE.has(code)) return code;
+  }
+  return null;
 }
 
 /** Loosely matches a sheet name like "FS - Tree of Wild" to a game name or folder. */

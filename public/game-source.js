@@ -19,12 +19,18 @@ export async function fetchText(url) {
  * Reads a game launch (DEMO) link such as
  *   https://dev-go.object1.net/touch/fsnew/20260101P/games/treeofwild/index.jsp?game=S-TW02&…&language=en_US
  * into the list base, the game and the link's language; null when it is not such a link.
- * The language is found anywhere in the query, so a garbled "langulanguage=en_USage=en_US" still reads.
+ * A copied path without the domain ("/fsnew/20260101P/games/…") still reads, with base null:
+ * the caller then supplies the environment. The language is found anywhere in the query, so a
+ * garbled "langulanguage=en_USage=en_US" still reads.
  */
 export function parseDemoLink(text) {
+  let s = String(text ?? '').trim();
+  if (!s || /\s/.test(s)) return null;
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?\//i.test(s)) s = `https://${s}`; // domain without https://
+  const hasHost = /^[a-z][a-z0-9+.-]*:/i.test(s);
   let url;
   try {
-    url = new URL(String(text).trim());
+    url = hasHost ? new URL(s) : new URL(s, 'https://no-domain.invalid/');
   } catch {
     return null;
   }
@@ -32,7 +38,7 @@ export function parseDemoLink(text) {
   if (!/^https?:$/.test(url.protocol) || !m) return null;
   const code = url.searchParams.get('game') || '';
   const language = /language=([a-z]{2}_[A-Z]{2})/.exec(url.search)?.[1] || '';
-  return { base: url.origin + m[1], game: { code, folder: m[3], version: m[2], name: m[3] }, language };
+  return { base: hasHost ? url.origin + m[1] : null, game: { code, folder: m[3], version: m[2], name: m[3] }, language };
 }
 
 /** Reads map.js next to list.jsp: { "S-TW02": ["treeofwild", "20260101P", "Tree of Wild"], ... } */

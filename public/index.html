@@ -45,7 +45,6 @@
           <button type="button" role="tab" data-tab="game" aria-selected="true">遊戲清單</button>
           <button type="button" role="tab" data-tab="demo" aria-selected="false">DEMO連結</button>
           <button type="button" role="tab" data-tab="url" aria-selected="false">頁面連結</button>
-          <button type="button" role="tab" data-tab="text" aria-selected="false">貼上文字</button>
         </div>
 
         <div class="tabpanel" data-panel="game">
@@ -80,6 +79,7 @@
               <button type="button" class="btn" id="demoLoad">讀取</button>
             </div>
           </label>
+          <label class="field" id="demoEnvField" hidden><span>網址沒有網域（https://…），請選是哪個環境</span><select id="demoEnv"></select></label>
           <p class="meta" id="demoInfo"></p>
           <div class="grid2">
             <label class="field"><span>內容</span><select id="demoKind" disabled></select></label>
@@ -89,15 +89,11 @@
         </div>
 
         <div class="tabpanel" data-panel="url" hidden>
-          <label class="field"><span>頁面連結（paytable、help 等 .html；一行一個，會依網址中的 _th_TH. 等判斷語言）</span>
+          <label class="field"><span>頁面連結（paytable、help 等 .html；一行一個）</span>
             <textarea id="urlInput" rows="5" spellcheck="false" placeholder="https://qa-static.object1.net/…/paytable_th_TH.ba9e9fcd.html"></textarea>
           </label>
-          <label class="field"><span>網址判斷不出語言時，視為</span><select id="urlLang"></select></label>
-        </div>
-
-        <div class="tabpanel" data-panel="text" hidden>
-          <label class="field"><span>頁面文字（一行一句）</span><textarea id="textInput" rows="6"></textarea></label>
-          <label class="field"><span>語言</span><select id="textLang"></select></label>
+          <ul id="urlList" class="link-list" aria-label="各連結的語言"></ul>
+          <p class="status" id="urlStatus" role="status"></p>
         </div>
       </section>
     </div>

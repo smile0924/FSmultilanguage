@@ -264,19 +264,8 @@ function langOptions(codes, selected) {
   return codes.map((c) => `<option value="${c}"${c === selected ? ' selected' : ''}>${esc(languageName(c))}（${c}）</option>`).join('');
 }
 
-function excelLanguages() {
-  return state.sheet?.languages.length ? state.sheet.languages : LANGUAGES.map((l) => l.code);
-}
-
 function refreshLanguageSelects() {
-  const codes = excelLanguages();
-  const pick = (el) => {
-    const prev = el.value;
-    const fallback = codes.find((c) => c !== 'en_US') || codes[0];
-    el.innerHTML = langOptions(codes, codes.includes(prev) ? prev : fallback);
-  };
-  pick($('urlLang'));
-  pick($('textLang'));
+  renderUrlList();
   if (state.currentGame) fillGameLanguages('game');
   if (state.demoGame) fillGameLanguages('demo');
 }
@@ -572,21 +561,32 @@ async function loadDemo(force = false) {
   state.demoGame = null;
   clearGameMenus('demo');
   $('demoInfo').textContent = '';
+  $('demoEnvField').hidden = true;
   updateRunButton();
   if (!link) return demoStatus('');
   const parsed = parseDemoLink(link);
   if (!parsed) {
     return demoStatus('看不出是哪款遊戲：請貼開遊戲的網址，像 https://…/touch/fsnew/20260101P/games/treeofwild/index.jsp?game=S-TW02&…', 'error');
   }
-  const origin = new URL(parsed.base).origin;
-  const env = LIST_ENVS.find((e) => new URL(e.url).origin === origin)?.name || new URL(parsed.base).hostname;
+  let { base } = parsed;
+  let env;
+  if (base) {
+    const origin = new URL(base).origin;
+    env = LIST_ENVS.find((e) => new URL(e.url).origin === origin)?.name || new URL(base).hostname;
+  } else {
+    // A copied path such as /fsnew/20260101P/games/…: the chosen environment supplies the server.
+    $('demoEnvField').hidden = false;
+    const picked = LIST_ENVS.find((e) => e.id === $('demoEnv').value) || LIST_ENVS[0];
+    base = new URL('.', picked.url).href;
+    env = picked.name;
+  }
   const game = { ...parsed.game };
   $('demoLoad').disabled = true;
   demoStatus('<span class="spinner"></span> 讀取遊戲資料…');
   try {
     // map.js has the game's display name (and its code, if the link left it out).
     try {
-      const list = await loadGameList(new URL('list.jsp', parsed.base).href);
+      const list = await loadGameList(new URL('list.jsp', base).href);
       const known = list.games.find((g) => (game.code ? g.code === game.code : g.folder === game.folder));
       if (known) Object.assign(game, { code: known.code, name: known.name });
     } catch { /* the folder name will do */ }
@@ -594,7 +594,7 @@ async function loadDemo(force = false) {
     if (!game.code) throw new Error('連結裡沒有 game= 遊戲代碼');
     const linkLang = parsed.language ? `連結語言：${languageName(parsed.language)}（${parsed.language}），可在下面改選其他語言` : '';
     $('demoInfo').textContent = [`${env} · ${game.name}（${game.code}）· ${game.version}`, linkLang].filter(Boolean).join('　');
-    const resolved = await resolveGamePages(parsed.base, game, (m) => current() && demoStatus(`<span class="spinner"></span> ${esc(m)}`));
+    const resolved = await resolveGamePages(base, game, (m) => current() && demoStatus(`<span class="spinner"></span> ${esc(m)}`));
     if (!current()) return;
     showGameContent('demo', { game, env, linkLang: parsed.language, link, ...resolved });
   } catch (err) {
@@ -605,8 +605,43 @@ async function loadDemo(force = false) {
   updateRunButton();
 }
 
-function urlJobs() {
-  return $('urlInput').value.split(/\s+/).map((s) => s.trim()).filter((s) => /^https?:\/\//i.test(s));
+// ---------------------------------------------------------------------------
+// 頁面連結: each pasted page link is listed with the language read from it; one that names none gets picked by hand.
+
+const urlLangs = new Map(); // link → language picked by hand
+
+function pastedUrls() {
+  return [...new Set($('urlInput').value.split(/\s+/).map((s) => s.trim()).filter((s) => /^https?:\/\//i.test(s)))];
+}
+const urlLanguage = (url) => urlLangs.get(url) || detectLanguageFromUrl(url);
+
+function fileNameOf(url) {
+  const name = url.split(/[?#]/)[0].split('/').filter(Boolean).pop() || url;
+  try { return decodeURIComponent(name); } catch { return name; }
+}
+
+function renderUrlList() {
+  const urls = pastedUrls();
+  const all = LANGUAGES.map((l) => l.code);
+  $('urlList').innerHTML = urls.map((url, i) => {
+    const code = urlLanguage(url);
+    const demo = parseDemoLink(url);
+    const how = demo ? 'DEMO 連結' : urlLangs.has(url) ? '手動選' : code ? '依網址' : '看不出語言';
+    return `<li class="${demo || !code ? 'need' : ''}">
+      <span class="name" title="${esc(url)}">${esc(fileNameOf(url))}</span>
+      <select data-url="${i}" aria-label="${esc(fileNameOf(url))} 的語言"${demo ? ' disabled' : ''}>${code ? '' : '<option value="" selected>請選語言</option>'}${langOptions(all, code)}</select>
+      <span class="how">${how}</span>
+    </li>`;
+  }).join('');
+  const demos = urls.filter((u) => parseDemoLink(u)).length;
+  const unknown = urls.filter((u) => !parseDemoLink(u) && !urlLanguage(u)).length;
+  const el = $('urlStatus');
+  const msgs = [
+    demos ? `${demos} 個是開遊戲的 DEMO 連結，請改貼到「DEMO連結」分頁` : '',
+    unknown ? `${unknown} 個連結看不出語言，請在右邊選` : '',
+  ].filter(Boolean);
+  el.className = `status ${msgs.length ? 'error' : urls.length ? 'ok' : ''}`;
+  el.textContent = msgs.length ? msgs.join('；') : urls.length ? `共 ${urls.length} 個頁面` : '';
 }
 
 const pageLines = (content, source, href) => pageToSegments(content).map((text) => ({ text, kind: 'page', source, href }));
@@ -641,13 +676,12 @@ function buildJobs() {
     }));
   }
   if (state.tab === 'url') {
-    return urlJobs().map((url) => ({
-      code: detectLanguageFromUrl(url) || $('urlLang').value, href: url, label: url,
-      load: async () => pageLines(await fetchText(url), url.split('/').pop(), url),
+    return pastedUrls().filter((url) => urlLanguage(url) && !parseDemoLink(url)).map((url) => ({
+      code: urlLanguage(url), href: url, label: url,
+      load: async () => pageLines(await fetchText(url), fileNameOf(url), url),
     }));
   }
-  const text = $('textInput').value;
-  return text.trim() ? [{ code: $('textLang').value, label: '貼上的文字', load: async () => pageLines(text, '貼上的文字') }] : [];
+  return [];
 }
 
 function updateRunButton() {
@@ -1134,6 +1168,10 @@ function init() {
   $('listEnv').value = [...$('listEnv').options].some((o) => o.value === savedEnv) ? savedEnv : LIST_ENVS[0].id;
   $('listUrl').value = LIST_ENVS.some((e) => e.url === savedUrl) ? '' : savedUrl;
   showListUrlField();
+  // Environment for a DEMO link copied without its domain: last choice, else the game list's.
+  $('demoEnv').innerHTML = LIST_ENVS.map((e) => `<option value="${e.id}">${esc(e.name)} — ${esc(new URL(e.url).hostname)}</option>`).join('');
+  const demoEnv = store.get('demoEnv', $('listEnv').value);
+  $('demoEnv').value = LIST_ENVS.some((e) => e.id === demoEnv) ? demoEnv : LIST_ENVS[0].id;
   $('threshold').value = store.get('threshold', 60);
   $('thresholdOut').textContent = `${$('threshold').value}%`;
   $('optPlaceholders').checked = store.get('placeholders', true);
@@ -1213,8 +1251,15 @@ function init() {
   });
   $('demoUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(demoTimer); loadDemo(true); } });
   $('demoLoad').addEventListener('click', () => { clearTimeout(demoTimer); loadDemo(true); });
-  $('urlInput').addEventListener('input', updateRunButton);
-  $('textInput').addEventListener('input', updateRunButton);
+  $('demoEnv').addEventListener('change', () => { store.set('demoEnv', $('demoEnv').value); loadDemo(true); });
+  $('urlInput').addEventListener('input', () => { renderUrlList(); updateRunButton(); });
+  $('urlList').addEventListener('change', (e) => {
+    const url = pastedUrls()[Number(e.target.dataset.url)];
+    if (!url || !e.target.value) return;
+    urlLangs.set(url, e.target.value);
+    renderUrlList();
+    updateRunButton();
+  });
 
   $('threshold').addEventListener('input', (e) => { $('thresholdOut').textContent = `${e.target.value}%`; });
   $('threshold').addEventListener('change', (e) => { store.set('threshold', Number(e.target.value)); recompute(); });

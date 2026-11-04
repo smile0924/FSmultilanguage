@@ -187,6 +187,15 @@ main { max-width: 1320px; margin: 0 auto; padding: 20px 24px 64px; }
 .inline { display: flex; gap: 8px; }
 .inline input, .inline select { flex: 1; min-width: 0; }
 
+.link-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.link-list:empty { display: none; }
+.link-list li { display: flex; align-items: center; gap: 10px; }
+.link-list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.link-list select { width: 180px; }
+.link-list .how { width: 72px; font-size: 12px; color: var(--muted); }
+.link-list li.need select, .link-list li.need .how { border-color: var(--bad); color: var(--bad); }
+@media (max-width: 720px) { .link-list select { width: 130px; } .link-list .how { display: none; } }
+
 input[type="url"], input[type="text"], select, textarea {
   width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface); outline: none;
