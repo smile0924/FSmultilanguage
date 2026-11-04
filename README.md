@@ -39,7 +39,19 @@
    - 同一句英文、同樣翻譯出現在多個檔案時只比對一次，並註明「也在：哪個檔案第幾列」；**翻譯不同時兩列都會比對，並標示「另一份 Excel 的翻譯不同」**。
    - 同名的檔案兩份都會保留，第二份顯示為「檔名 (2)」；要換新版本時，把舊的那份「移除」即可。
 2. **比對對象**，四種方式擇一：
-   - **遊戲清單**：預設讀取 `https://qa-go.object1.net/touch/fsnew/list.jsp`，會依分頁名稱自動選到遊戲（例如「FS - Tree of Wild」→ Tree of Wild）。要換遊戲時，在「遊戲」欄打名稱或代碼的前幾個字（例如 `tree`、`tw02`、字首 `tow`），用上下鍵選、Enter 確定。「內容」預設是**全部字句**，會抓：
+   - **遊戲清單**：在「環境」選單選要檢查的環境，選了就會載入那個環境的遊戲清單（TEST 帳號的連結）：
+
+     | 環境 | 遊戲清單 |
+     | --- | --- |
+     | RNG（預設） | https://qa-go.object1.net/touch/fsnew/list.jsp |
+     | DEV | https://dev-go.object1.net/touch/fsnew/list.jsp |
+     | STG | https://lobby-egame-staging.fsuat.com/touch/fsnew/list.jsp |
+     | FUN | https://go.fastspindemo.com/touch/fsnew/list.jsp |
+     | FS LIVE | https://go.fastspinplay.com/touch/fsnew/list.jsp |
+
+     要用其他網址時選「自訂網址…」，貼上 `list.jsp` 網址後按 Enter。網站會記住上次選的環境，匯出的報告檔名也會帶環境名稱（例如 `比對結果_Tree of Wild_STG_….xlsx`）。各環境的遊戲版本可能不同：例如某款遊戲在 FS LIVE 還沒上泰文時，結果會顯示「遊戲裡沒有這個語言的字句」。
+
+     載入清單後會依分頁名稱自動選到遊戲（例如「FS - Tree of Wild」→ Tree of Wild）。要換遊戲時，在「遊戲」欄打名稱或代碼的前幾個字（例如 `tree`、`tw02`、字首 `tow`），用上下鍵選、Enter 確定。「內容」預設是**全部字句**，會抓：
      - **頁面**：paytable、help 等 HTML 的文字
      - **文字資料**：共用語系檔裡這款遊戲的字串（例如 `TXT_SLOT_TW02_WILD`，點符號時的說明）
      - **圖片 OCR**：遊戲內烤在圖片上的字（開場頁、上方提示條、免費遊戲、大獎、按鈕、paytable 圖片…），用 OCR 辨識
@@ -93,7 +105,7 @@
 
 - `PORT`：伺服器埠號，預設 `5178`
 - `HOST`：預設 `127.0.0.1`（只有本機能開）；設成 `0.0.0.0` 可讓同網段的同事連入（`start-share.bat` 就是這樣做）
-- `ALLOW_HOSTS`：代理可讀取的網域，逗號分隔，預設 `object1.net`（含所有子網域）
+- `ALLOW_HOSTS`：代理可讀取的網域，逗號分隔，預設 `object1.net,fsuat.com,fastspindemo.com,fastspinplay.com`（含所有子網域，也就是「環境」選單裡的各環境）
 - `UPSTREAM_TIMEOUT_MS`：遊戲伺服器多久沒開始回應就重新連線，預設 `10000`（10 秒）
 
 遊戲伺服器沒有開放跨網域讀取，所以頁面一律透過本機伺服器的 `/api/proxy` 讀取，而代理只會連到 `ALLOW_HOSTS` 裡的網域。QA 伺服器有時回應很慢或卡住，代理遇到沒回應、連線中斷或暫時的 502/503/504 時會自動重試，最多 3 次，重試時黑色視窗會顯示是哪個網址。

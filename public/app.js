@@ -17,7 +17,17 @@ const CONTENT_IMAGES = '*images';
 // Row results images cannot improve on, so OCR is skipped when every Excel line ends up this way.
 const SETTLED = new Set(['match', 'covered']);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const DEFAULT_LIST_URL = 'https://qa-go.object1.net/touch/fsnew/list.jsp';
+// Game lists of each environment (the test-account links). map.js sits next to each list.jsp.
+// Their game files come from sibling hosts (qa-static.object1.net, contents.fastspinplay.com…),
+// so server.js allows each of these domains.
+const LIST_ENVS = [
+  { id: 'rng', name: 'RNG', url: 'https://qa-go.object1.net/touch/fsnew/list.jsp' },
+  { id: 'dev', name: 'DEV', url: 'https://dev-go.object1.net/touch/fsnew/list.jsp' },
+  { id: 'stg', name: 'STG', url: 'https://lobby-egame-staging.fsuat.com/touch/fsnew/list.jsp' },
+  { id: 'fun', name: 'FUN', url: 'https://go.fastspindemo.com/touch/fsnew/list.jsp' },
+  { id: 'live', name: 'FS LIVE', url: 'https://go.fastspinplay.com/touch/fsnew/list.jsp' },
+];
+const ENV_CUSTOM = 'custom';
 
 const store = {
   get(key, fallback) {
@@ -53,6 +63,7 @@ const state = {
   view: 'game', // 'game': every game string answered by the Excel; 'excel': every Excel row and where the game has it
   gameFilter: 'all',
   listed: false, // the last run reports only the Excel's lines (CONTENT_LISTED)
+  runEnv: '', // environment of the last run's game list, for the report's file name
 };
 
 // ---------------------------------------------------------------------------
@@ -282,34 +293,61 @@ function gameStatus(msg, tone = '') {
   el.innerHTML = msg;
 }
 
+const currentEnv = () => LIST_ENVS.find((e) => e.id === $('listEnv').value) || null;
+const envName = () => currentEnv()?.name || '自訂網址';
+let listLoads = 0;
+
+/** Shows the URL box only for 自訂網址. */
+function showListUrlField() {
+  $('listUrlField').hidden = $('listEnv').value !== ENV_CUSTOM;
+}
+
 async function loadList() {
-  const url = $('listUrl').value.trim() || DEFAULT_LIST_URL;
-  store.set('listUrl', url);
+  const env = currentEnv();
+  const url = env ? env.url : $('listUrl').value.trim();
+  store.set('listEnv', $('listEnv').value);
+  if (!env) store.set('listUrl', url);
+  // Forget the previous environment's games first, so a failed load cannot leave them selectable.
+  const token = ++listLoads;
+  const current = () => token === listLoads;
+  state.gameList = null;
+  state.gamePages.clear();
+  state.gameCode = '';
+  state.currentGame = null;
+  $('gameSearch').disabled = true;
+  closePicker();
+  $('gameSearch').placeholder = '請先載入遊戲清單';
+  $('pageKind').disabled = $('gameLang').disabled = true;
+  $('pageKind').innerHTML = $('gameLang').innerHTML = '';
+  updateRunButton();
+  if (!url) {
+    $('loadList').disabled = false;
+    gameStatus('貼上遊戲清單網址（…/touch/fsnew/list.jsp）後按 Enter 或「重新載入」');
+    return;
+  }
   $('loadList').disabled = true;
-  gameStatus('<span class="spinner"></span> 載入遊戲清單…');
-  const slow = setTimeout(() => gameStatus('<span class="spinner"></span> 載入遊戲清單…（伺服器回應較慢，沒回應時會自動重試）'), 5000);
+  gameStatus(`<span class="spinner"></span> 載入 ${esc(envName())} 遊戲清單…`);
+  const slow = setTimeout(() => current() && gameStatus(`<span class="spinner"></span> 載入 ${esc(envName())} 遊戲清單…（伺服器回應較慢，沒回應時會自動重試）`), 5000);
   try {
+    let list;
     try {
-      state.gameList = await loadGameList(url);
+      list = await loadGameList(url);
     } finally {
       clearTimeout(slow);
     }
-    state.gamePages.clear();
-    state.gameCode = '';
-    state.currentGame = null;
+    if (!current()) return; // another environment was picked meanwhile
+    state.gameList = list;
     $('gameSearch').disabled = false;
     closePicker();
-    $('pageKind').disabled = $('gameLang').disabled = true;
-    $('pageKind').innerHTML = $('gameLang').innerHTML = '';
-    gameStatus(`共 ${state.gameList.games.length} 款遊戲`, 'ok');
+    gameStatus(`${esc(envName())}：共 ${list.games.length} 款遊戲`, 'ok');
     if (!autoPickGame()) {
       const last = store.get('game', '');
-      if (last && state.gameList.games.some((g) => g.code === last)) await pickGame(last);
+      if (last && list.games.some((g) => g.code === last)) await pickGame(last);
     }
   } catch (err) {
-    gameStatus(esc(`載入失敗：${err.message}`), 'error');
+    if (current()) gameStatus(esc(`${envName()} 載入失敗：${err.message}`), 'error');
   } finally {
-    $('loadList').disabled = false;
+    if (current()) $('loadList').disabled = false;
   }
 }
 
@@ -422,13 +460,16 @@ async function selectGame(code) {
   if (!game) return gameStatus('');
   store.set('game', code);
   gameStatus('<span class="spinner"></span> 尋找各語言頁面…');
+  const list = state.gameList;
+  const stale = () => state.gameList !== list || state.gameCode !== code; // another environment or game was picked meanwhile
   try {
     let resolved = state.gamePages.get(code);
     if (!resolved) {
-      resolved = await resolveGamePages(state.gameList.base, game, (m) => gameStatus(`<span class="spinner"></span> ${esc(m)}`));
+      resolved = await resolveGamePages(list.base, game, (m) => stale() || gameStatus(`<span class="spinner"></span> ${esc(m)}`));
+      if (state.gameList !== list) return; // these pages belong to the previous environment's list
       state.gamePages.set(code, resolved);
     }
-    if (state.gameCode !== code) return; // another game was picked meanwhile
+    if (stale()) return;
     const kinds = Object.keys(resolved.pages).sort((a, b) => (a === 'paytable' ? -1 : b === 'paytable' ? 1 : a.localeCompare(b)));
     const hasImages = Object.keys(resolved.images).length > 0;
     if (!kinds.length && !hasImages) throw new Error('遊戲程式裡找不到任何語言資源（paytable_xx_XX.html 或圖片）');
@@ -445,7 +486,7 @@ async function selectGame(code) {
     $('pageKind').disabled = false;
     fillGameLanguages();
   } catch (err) {
-    gameStatus(esc(err.message), 'error');
+    if (!stale()) gameStatus(esc(err.message), 'error');
   }
   updateRunButton();
 }
@@ -591,6 +632,7 @@ async function run() {
   state.selected = 0;
   state.filter = 'all';
   state.listed = jobs.some((j) => j.listed);
+  state.runEnv = state.tab === 'game' ? envName() : '';
   state.view = 'game';
   state.gameFilter = 'all';
   renderSummary();
@@ -674,6 +716,8 @@ function rowCounts(run) {
 const runCounts = (run) => (run.listed ? rowCounts(run) : lineCounts(run));
 
 function verdict(run) {
+  // e.g. FS LIVE still runs an older build of the game without this language's pages.
+  if (!run.lines?.length) return '<span class="badge warn" title="這個環境的遊戲可能還沒上這個語言">遊戲裡沒有這個語言的字句</span>';
   if (!run.result.results.length) return '<span class="badge muted">Excel 無此語言</span>';
   const c = runCounts(run);
   if (c.bad) return `<span class="badge bad">有 ${c.bad} 處錯誤</span>`;
@@ -978,7 +1022,8 @@ function exportReport() {
   XLSX.utils.book_append_sheet(wb, ws, '總覽');
 
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-  const name = (state.sheetName || state.currentGame?.game.name || '遊戲字句').replace(/[\\/:*?"<>|]/g, '_');
+  const name = [state.sheetName || state.currentGame?.game.name || '遊戲字句', state.runEnv.replace(/\s+/g, '')]
+    .filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g, '_');
   if (listed) {
     for (const r of done) XLSX.utils.book_append_sheet(wb, excelRowsSheet(r), `${languageName(r.code)} ${r.code}`.slice(0, 31));
     XLSX.writeFile(wb, `比對結果_Excel字句_${name}_${stamp}.xlsx`);
@@ -1027,7 +1072,16 @@ function wireDrop(zone, onFiles) {
 }
 
 function init() {
-  $('listUrl').value = store.get('listUrl', DEFAULT_LIST_URL);
+  const savedUrl = store.get('listUrl', '');
+  // Before the environment menu only the URL was saved: reopen the environment it belongs to.
+  const savedEnv = store.get('listEnv', null) ?? (LIST_ENVS.find((e) => e.url === savedUrl)?.id || (savedUrl ? ENV_CUSTOM : LIST_ENVS[0].id));
+  $('listEnv').innerHTML = [
+    ...LIST_ENVS.map((e) => `<option value="${e.id}">${esc(e.name)} — ${esc(new URL(e.url).hostname)}</option>`),
+    `<option value="${ENV_CUSTOM}">自訂網址…</option>`,
+  ].join('');
+  $('listEnv').value = [...$('listEnv').options].some((o) => o.value === savedEnv) ? savedEnv : LIST_ENVS[0].id;
+  $('listUrl').value = LIST_ENVS.some((e) => e.url === savedUrl) ? '' : savedUrl;
+  showListUrlField();
   $('threshold').value = store.get('threshold', 60);
   $('thresholdOut').textContent = `${$('threshold').value}%`;
   $('optPlaceholders').checked = store.get('placeholders', true);
@@ -1058,6 +1112,11 @@ function init() {
 
   document.querySelectorAll('.tabs [role="tab"]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
   $('loadList').addEventListener('click', loadList);
+  $('listEnv').addEventListener('change', () => {
+    showListUrlField();
+    if ($('listEnv').value === ENV_CUSTOM) $('listUrl').focus();
+    loadList();
+  });
   $('listUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadList(); });
   const search = $('gameSearch');
   // Focusing empties the box for typing; the current game stays visible as the placeholder.

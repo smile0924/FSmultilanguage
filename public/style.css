@@ -186,7 +186,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 20px 24px 64px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grid2 .field + .field { margin-top: 0; }
 .inline { display: flex; gap: 8px; }
-.inline input { flex: 1; min-width: 0; }
+.inline input, .inline select { flex: 1; min-width: 0; }
 
 input[type="url"], input[type="text"], select, textarea {
   width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;

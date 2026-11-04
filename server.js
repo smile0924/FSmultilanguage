@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.PORT) || 5178;
 const HOST = process.env.HOST || '127.0.0.1';
-const ALLOWED_HOSTS = (process.env.ALLOW_HOSTS || 'object1.net')
+// The game servers of every environment in the 環境 menu (RNG/DEV, STG, FUN, FS LIVE) and their file hosts.
+const ALLOWED_HOSTS = (process.env.ALLOW_HOSTS || 'object1.net,fsuat.com,fastspindemo.com,fastspinplay.com')
   .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const MAX_BYTES = 30 * 1024 * 1024;

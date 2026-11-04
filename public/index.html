@@ -49,11 +49,14 @@
         </div>
 
         <div class="tabpanel" data-panel="game">
-          <label class="field"><span>遊戲清單網址</span>
+          <label class="field"><span>環境</span>
             <div class="inline">
-              <input id="listUrl" type="url" spellcheck="false">
-              <button type="button" class="btn" id="loadList">載入</button>
+              <select id="listEnv"></select>
+              <button type="button" class="btn" id="loadList" title="重新讀取這個環境的遊戲清單">重新載入</button>
             </div>
+          </label>
+          <label class="field" id="listUrlField" hidden><span>遊戲清單網址</span>
+            <input id="listUrl" type="url" spellcheck="false" placeholder="https://…/touch/fsnew/list.jsp">
           </label>
           <div class="field"><label for="gameSearch">遊戲</label>
             <div class="combo">

@@ -63,7 +63,7 @@ const GUIDE = `多語系文字比對 v${pkg.version}（免安裝版）
 第一次執行時 Windows 防火牆若詢問，勾「私人網路」後按「允許存取」。
 
 【需要的網路】
-- 要能連到公司 QA 環境（qa-go / qa-static.object1.net）才能讀取遊戲內容。
+- 要能連到要檢查的環境（RNG、DEV、STG、FUN、FS LIVE，在網站的「環境」選單切換）才能讀取遊戲內容。
 - 圖片文字（OCR）第一次使用會從 cdn.jsdelivr.net 下載辨識模型。
 
 【說明】
