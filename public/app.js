@@ -1034,7 +1034,12 @@ function renderExcelView(run) {
       <td class="c-row" data-label="Excel 儲存格"${r.origin ? ` title="${esc(rowTitle(r))}"` : ''}>${esc(r.cell ?? r.rowNumber)}${rowTag(r) ? `<span class="row-src">${esc(rowTag(r))}</span>` : ''}</td>
       <td class="c-status" data-label="狀態"><span class="badge ${st.tone}">${esc(r.status === 'missing' ? '遊戲找不到' : st.label)}</span>${renderNotes(r.notes)}</td>
       <td class="en" data-label="英文原文">${esc(r.english)}</td>
-      <td class="text" data-label="Excel 預期">${r.source === 'revised' ? `<span class="src-tag">${esc(r.header)}</span><br>` : ''}${renderExpected(r)}</td>
+      <td class="text" data-label="Excel 預期">
+        <div class="answer-head">
+          <span class="row-chip" title="${esc(rowTitle(r))}">${esc(rowLabel(r))}</span>
+          ${r.source === 'revised' ? `<span class="src-tag">${esc(r.header)}</span>` : ''}
+        </div>
+        ${renderExpected(r)}</td>
       <td class="text" data-label="遊戲實際">${renderPage(r, run)}</td>
       <td class="c-sim" data-label="相似度">${r.page ? `${Math.round(r.similarity * 100)}%` : '—'}</td>
     </tr>`;
