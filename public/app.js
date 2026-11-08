@@ -28,6 +28,9 @@ const LIST_ENVS = [
   { id: 'live', name: 'FS LIVE', url: 'https://go.fastspinplay.com/touch/fsnew/list.jsp' },
 ];
 const ENV_CUSTOM = 'custom';
+// Fixed by request (not adjustable): a near line under 95% similar to an Excel answer counts as not found
+// (遊戲找不到 + Excel 未列出) rather than 文字不符. A match always needs the same text either way.
+const THRESHOLD = 0.95;
 
 const store = {
   get(key, fallback) {
@@ -306,7 +309,7 @@ const demoStatus = (msg, tone) => tabStatus('demo', msg, tone);
 /** Empties a tab's 內容 and 語言 menus while its game is (re)loading. */
 function clearGameMenus(tab) {
   const { kind, lang } = GAME_TABS[tab];
-  $(kind).disabled = $(lang).disabled = true;
+  $(kind).disabled = true;
   $(kind).innerHTML = $(lang).innerHTML = '';
 }
 
@@ -528,22 +531,37 @@ function contentPlan(tab) {
   return { pageKinds: [content], includeTexts: false, includeImages: false, has: (c) => pages[content]?.[c] };
 }
 
+// Languages the user unticked; every other listed language starts ticked. Shared by both game tabs.
+const langOff = () => new Set(store.get('langOff', []));
+
+/** The ticked languages of a game tab. */
+const pickedLanguages = (tab) => [...$(GAME_TABS[tab].lang).querySelectorAll('input:checked')].map((i) => i.value);
+
+function saveLanguagePicks(tab) {
+  const off = langOff();
+  for (const input of $(GAME_TABS[tab].lang).querySelectorAll('input:not(:disabled)')) {
+    if (input.checked) off.delete(input.value);
+    else off.add(input.value);
+  }
+  store.set('langOff', [...off]);
+}
+
 function fillGameLanguages(tab) {
   const plan = contentPlan(tab);
   const langEl = $(GAME_TABS[tab].lang);
   store.set('content', $(GAME_TABS[tab].kind).value);
   const excel = state.sheet?.languages || [];
-  // Checking only the Excel's lines needs a language the Excel has.
-  const gameLangs = LANGUAGES.map((l) => l.code).filter((c) => plan.has(c) && (!plan.listedOnly || excel.includes(c)));
-  const inExcel = gameLangs.filter((c) => excel.includes(c));
-  const prev = langEl.value;
-  langEl.innerHTML = [
-    inExcel.length && inExcel.length < gameLangs.length ? `<option value="*excel">Excel 內的語言（${inExcel.length}）</option>` : '',
-    `<option value="*">${plan.listedOnly ? 'Excel 內的語言' : '全部語言'}（${gameLangs.length}）</option>`,
-    langOptions(gameLangs, prev),
-  ].join('');
-  if ([...langEl.options].some((o) => o.value === prev)) langEl.value = prev;
-  langEl.disabled = !gameLangs.length;
+  const all = LANGUAGES.map((l) => l.code);
+  const gameLangs = all.filter((c) => plan.has(c));
+  // The Excel's languages to tick from (one the game lacks is shown but cannot be ticked); with no Excel,
+  // the game's. Checking only the Excel's lines needs an Excel.
+  const listed = excel.length ? all.filter((c) => excel.includes(c)) : plan.listedOnly ? [] : gameLangs;
+  const off = langOff();
+  langEl.innerHTML = listed.map((c) => {
+    const ok = gameLangs.includes(c);
+    return `<label class="lang-pick${ok ? '' : ' off'}"${ok ? '' : ' title="遊戲沒有這個語言"'}>
+      <input type="checkbox" value="${c}"${ok && !off.has(c) ? ' checked' : ''}${ok ? '' : ' disabled'}>${esc(languageName(c))}<code>${c}</code></label>`;
+  }).join('');
   const lacking = excel.filter((c) => !plan.has(c));
   let msg;
   if (plan.listedOnly && !state.sheet?.rows.length) msg = '請先在左邊上傳 Excel：這個選項只比對 Excel 上列出的字句';
@@ -553,7 +571,7 @@ function fillGameLanguages(tab) {
     if (plan.listedOnly) msg += '<br><span class="hint-text">只列出 Excel 上的字句；頁面文字都找到時不跑圖片 OCR，比較快</span>';
     else if (plan.includeImages) msg += '<br><span class="hint-text">圖片文字用 OCR 辨識：第一次會下載辨識模型，每種語言約 20–60 秒</span>';
   }
-  tabStatus(tab, msg, gameLangs.length ? 'ok' : 'error');
+  tabStatus(tab, msg, listed.some((c) => gameLangs.includes(c)) ? 'ok' : 'error');
   updateRunButton();
 }
 
@@ -661,13 +679,9 @@ function buildJobs() {
   if (GAME_TABS[state.tab]) {
     const tab = state.tab;
     const resolved = gameOf(tab);
-    const langEl = $(GAME_TABS[tab].lang);
-    if (!resolved || langEl.disabled) return [];
+    if (!resolved) return [];
     const plan = contentPlan(tab);
-    const pick = langEl.value;
-    const excel = state.sheet?.languages || [];
-    const codes = [...langEl.options].map((o) => o.value)
-      .filter((c) => !c.startsWith('*') && (pick === '*' || c === pick || (pick === '*excel' && excel.includes(c))));
+    const codes = pickedLanguages(tab);
     const label = $(GAME_TABS[tab].kind).selectedOptions[0]?.textContent || '';
     return codes.map((code) => ({
       code,
@@ -709,7 +723,7 @@ function options() {
   const primary = state.workbooks.find((w) => w.id === state.primaryId);
   const priority = [primary, ...state.workbooks.filter((w) => w !== primary)].filter(Boolean).map((w) => w.name);
   return {
-    threshold: Number($('threshold').value) / 100,
+    threshold: THRESHOLD,
     placeholders: $('optPlaceholders').checked,
     ignoreCase: $('optCase').checked,
     priority,
@@ -820,8 +834,8 @@ function verdict(run) {
   if (c.bad) return `<span class="badge bad">有 ${c.bad} 處錯誤</span>`;
   if (c.check) return `<span class="badge warn">${c.check} 處需看圖確認</span>`;
   if (c.minor) return `<span class="badge warn">${c.minor} 處輕微差異</span>`;
-  // Checking a few changed lines, one the game lacks is the finding (not deployed yet).
-  if (c.notFound) return run.listed ? `<span class="badge warn">${c.notFound} 句遊戲裡找不到</span>` : `<span class="badge muted">Excel 有 ${c.notFound} 句遊戲裡找不到</span>`;
+  // With the 95% threshold a mistranslated line also lands here, so it is flagged rather than greyed out.
+  if (c.notFound) return run.listed ? `<span class="badge warn">${c.notFound} 句遊戲裡找不到</span>` : `<span class="badge warn" title="可能還沒上版，也可能是翻錯（和 Excel 相似度低於 95%）">Excel 有 ${c.notFound} 句遊戲裡找不到</span>`;
   return '<span class="badge ok">全部正確</span>';
 }
 
@@ -1183,8 +1197,6 @@ function init() {
   $('demoEnv').innerHTML = LIST_ENVS.map((e) => `<option value="${e.id}">${esc(e.name)} — ${esc(new URL(e.url).hostname)}</option>`).join('');
   const demoEnv = store.get('demoEnv', $('listEnv').value);
   $('demoEnv').value = LIST_ENVS.some((e) => e.id === demoEnv) ? demoEnv : LIST_ENVS[0].id;
-  $('threshold').value = store.get('threshold', 60);
-  $('thresholdOut').textContent = `${$('threshold').value}%`;
   $('optPlaceholders').checked = store.get('placeholders', true);
   $('optCase').checked = store.get('ignoreCase', false);
   refreshLanguageSelects();
@@ -1252,8 +1264,17 @@ function init() {
   });
   for (const tab of Object.keys(GAME_TABS)) {
     $(GAME_TABS[tab].kind).addEventListener('change', () => fillGameLanguages(tab));
-    $(GAME_TABS[tab].lang).addEventListener('change', updateRunButton);
+    $(GAME_TABS[tab].lang).addEventListener('change', () => { saveLanguagePicks(tab); updateRunButton(); });
   }
+  // 全選 / 全不選 above each language list.
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-langs]');
+    if (!b) return;
+    const tab = Object.keys(GAME_TABS).find((t) => GAME_TABS[t].lang === b.dataset.for);
+    for (const input of $(b.dataset.for).querySelectorAll('input:not(:disabled)')) input.checked = b.dataset.langs === 'all';
+    saveLanguagePicks(tab);
+    updateRunButton();
+  });
   // A pasted link loads at once; typing one loads when it is complete enough to read.
   let demoTimer;
   $('demoUrl').addEventListener('input', () => {
@@ -1272,8 +1293,6 @@ function init() {
     updateRunButton();
   });
 
-  $('threshold').addEventListener('input', (e) => { $('thresholdOut').textContent = `${e.target.value}%`; });
-  $('threshold').addEventListener('change', (e) => { store.set('threshold', Number(e.target.value)); recompute(); });
   $('optPlaceholders').addEventListener('change', (e) => { store.set('placeholders', e.target.checked); recompute(); });
   $('optCase').addEventListener('change', (e) => { store.set('ignoreCase', e.target.checked); recompute(); });
   $('runBtn').addEventListener('click', run);

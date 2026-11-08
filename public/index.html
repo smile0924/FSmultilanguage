@@ -64,9 +64,12 @@
               <ul id="gameOptions" class="combo-list" role="listbox" aria-label="遊戲" hidden></ul>
             </div>
           </div>
-          <div class="grid2">
-            <label class="field"><span>內容</span><select id="pageKind" disabled></select></label>
-            <label class="field"><span>語言</span><select id="gameLang" disabled></select></label>
+          <label class="field"><span>內容</span><select id="pageKind" disabled></select></label>
+          <div class="field lang-field">
+            <div class="lang-head"><span id="gameLangLabel">語言（可多選）</span>
+              <span class="lang-tools"><button type="button" class="link" data-langs="all" data-for="gameLang">全選</button><button type="button" class="link" data-langs="none" data-for="gameLang">全不選</button></span>
+            </div>
+            <div id="gameLang" class="lang-picks" role="group" aria-labelledby="gameLangLabel"></div>
           </div>
           <p class="status" id="gameStatus" role="status"></p>
         </div>
@@ -81,9 +84,12 @@
           </label>
           <label class="field" id="demoEnvField" hidden><span>網址沒有網域（https://…），請選是哪個環境</span><select id="demoEnv"></select></label>
           <p class="meta" id="demoInfo"></p>
-          <div class="grid2">
-            <label class="field"><span>內容</span><select id="demoKind" disabled></select></label>
-            <label class="field"><span>語言</span><select id="demoLang" disabled></select></label>
+          <label class="field"><span>內容</span><select id="demoKind" disabled></select></label>
+          <div class="field lang-field">
+            <div class="lang-head"><span id="demoLangLabel">語言（可多選）</span>
+              <span class="lang-tools"><button type="button" class="link" data-langs="all" data-for="demoLang">全選</button><button type="button" class="link" data-langs="none" data-for="demoLang">全不選</button></span>
+            </div>
+            <div id="demoLang" class="lang-picks" role="group" aria-labelledby="demoLangLabel"></div>
           </div>
           <p class="status" id="demoStatus" role="status"></p>
         </div>
@@ -100,9 +106,8 @@
 
     <section class="card options">
       <div class="opt-range">
-        <label for="threshold">相似度門檻 <output id="thresholdOut" for="threshold">60%</output></label>
-        <input type="range" id="threshold" min="40" max="95" step="5" value="60">
-        <span class="opt-help">低於門檻視為「頁面找不到」</span>
+        <span class="opt-label">相似度門檻 <output>95%</output><span class="opt-fixed">固定</span></span>
+        <span class="opt-help">和 Excel 相似度低於 95% 的句子視為「遊戲找不到」</span>
       </div>
       <label class="check"><input type="checkbox" id="optPlaceholders" checked> 方括號 [WILD] 視為佔位符</label>
       <label class="check"><input type="checkbox" id="optCase"> 忽略英文大小寫</label>
