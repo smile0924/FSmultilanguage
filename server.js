@@ -21,6 +21,10 @@ const HEADERS_MS = Number(process.env.UPSTREAM_TIMEOUT_MS) || 10000;
 const BODY_MS = 60000;
 const RETRY_STATUS = new Set([502, 503, 504]);
 const OPEN_BROWSER = process.argv.includes('--open');
+// start.bat passes --exit-when-closed: once every page of the site has been closed for CLOSE_GRACE_MS,
+// the server ends and so does its black window. The grace period lets a page reload without ending it.
+const EXIT_WHEN_CLOSED = process.argv.includes('--exit-when-closed');
+const CLOSE_GRACE_MS = Number(process.env.CLOSE_GRACE_MS) || 5000;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -123,9 +127,33 @@ async function serveStatic(res, pathname) {
   }
 }
 
+// Every open page holds one /api/live connection (an event stream); closing the tab or the browser drops it.
+const livePages = new Set();
+let exitTimer = null;
+
+function livePage(req, res) {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+  res.write('retry: 2000\n\n');
+  livePages.add(res);
+  clearTimeout(exitTimer);
+  const ping = setInterval(() => res.write(': ping\n\n'), 25000); // keeps the idle connection open
+  req.on('close', () => {
+    clearInterval(ping);
+    livePages.delete(res);
+    if (!EXIT_WHEN_CLOSED || livePages.size) return;
+    clearTimeout(exitTimer);
+    exitTimer = setTimeout(() => {
+      if (livePages.size) return;
+      console.log('\n網頁都已關閉，網站自動結束。');
+      process.exit(0);
+    }, CLOSE_GRACE_MS);
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const { pathname, searchParams } = new URL(req.url, 'http://localhost');
   try {
+    if (pathname === '/api/live') return livePage(req, res);
     if (pathname === '/api/proxy') return await proxy(res, searchParams.get('url') || '');
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
     return await serveStatic(res, pathname);
@@ -170,4 +198,5 @@ server.listen(PORT, HOST, () => {
     console.log('\n這個視窗關掉，網站就會停止。');
   }
   console.log(`\n代理允許的網域：${ALLOWED_HOSTS.join(', ')}`);
+  if (EXIT_WHEN_CLOSED) console.log('\n關掉瀏覽器裡的網頁後，這個視窗會在幾秒內自動關閉。');
 });

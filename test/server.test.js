@@ -72,3 +72,50 @@ describe('proxy', () => {
     assert.equal(res.status, 403);
   });
 });
+
+// start.bat passes --exit-when-closed: the server (and its black window) ends once every page is closed.
+describe('exit when the last page closes', () => {
+  async function start(args) {
+    const probe = http.createServer();
+    const port = await listen(probe);
+    await new Promise((r) => probe.close(r));
+    const child = spawn(process.execPath, [SERVER, ...args], {
+      env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', CLOSE_GRACE_MS: '300' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.exited = new Promise((r) => child.on('exit', (code) => r(code)));
+    await new Promise((resolve) => child.stdout.on('data', (d) => { if (String(d).includes(`:${port}`)) resolve(); }));
+    return { child, port };
+  }
+  // Opens /api/live like a page does; resolves with a function that closes it like closing the tab.
+  const openPage = (port) => new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/api/live`, (res) => resolve(() => { res.destroy(); req.destroy(); }));
+  });
+  const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r('still running'), ms))]);
+
+  test('ends with code 0 a moment after the last page closes, not while one is open', async () => {
+    const { child, port } = await start(['--exit-when-closed']);
+    const closeA = await openPage(port);
+    const closeB = await openPage(port);
+    closeA();
+    assert.equal(await within(child.exited, 800), 'still running'); // another page is still open
+    closeB();
+    assert.equal(await within(child.exited, 3000), 0);
+  });
+
+  test('a reload within the grace period keeps it running', async () => {
+    const { child, port } = await start(['--exit-when-closed']);
+    (await openPage(port))();
+    const closeAgain = await openPage(port); // the reloaded page reconnects
+    assert.equal(await within(child.exited, 800), 'still running');
+    closeAgain();
+    assert.equal(await within(child.exited, 3000), 0);
+  });
+
+  test('keeps running without the flag (npm start, start-share.bat)', async () => {
+    const { child, port } = await start([]);
+    (await openPage(port))();
+    assert.equal(await within(child.exited, 800), 'still running');
+    child.kill();
+  });
+});

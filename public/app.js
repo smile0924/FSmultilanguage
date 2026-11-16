@@ -1331,6 +1331,8 @@ function init() {
     recompute(run);
   });
 
+  // An open page holds this connection; start.bat's server ends (closing its window) once every page is closed.
+  try { new EventSource('/api/live'); } catch { /* opened as a file, or a browser without EventSource */ }
   loadList();
 }
 

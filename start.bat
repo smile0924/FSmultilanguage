@@ -14,5 +14,7 @@ if "%NODE%"=="node" (
   )
 )
 rem server.js opens the browser itself once it is listening, so the page never shows "can't connect".
-"%NODE%" server.js --open
-pause
+rem It ends by itself a few seconds after the last page of the site is closed, and this window closes;
+rem on an error it stops here so the message can be read.
+"%NODE%" server.js --open --exit-when-closed
+if errorlevel 1 pause
