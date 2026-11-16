@@ -96,7 +96,12 @@ async function main() {
   console.log(`SHA-256：${sha256(ZIP)}`);
 }
 
-main().catch((err) => {
-  console.error(err.message || err);
-  process.exit(1);
-});
+// Exit explicitly: a kept-alive download connection has been seen holding the process open after the
+// zip was written. The output is flushed first, since a pipe may still be taking it.
+main().then(
+  () => process.stdout.write('', () => process.exit(0)),
+  (err) => {
+    console.error(err.message || err);
+    process.exit(1);
+  },
+);
