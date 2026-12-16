@@ -12,7 +12,8 @@ const HOST = process.env.HOST || '127.0.0.1';
 // The game servers of every environment in the 環境 menu (RNG/DEV, STG, FUN, FS LIVE) and their file hosts.
 const ALLOWED_HOSTS = (process.env.ALLOW_HOSTS || 'object1.net,fsuat.com,fastspindemo.com,fastspinplay.com')
   .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(APP_DIR, 'public');
 const MAX_BYTES = 30 * 1024 * 1024;
 // The QA servers sometimes take 5-10 s to answer or hang outright, then answer at once on a new
 // connection. So a request that has not started answering in HEADERS_MS is dropped and sent again.
@@ -44,6 +45,33 @@ function sendJson(res, status, body) {
 function isAllowed(url) {
   return (url.protocol === 'https:' || url.protocol === 'http:')
     && ALLOWED_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`));
+}
+
+// Shared settings of the FS tools: FS common\config\environments.json next to this folder (FS_COMMON_CONFIG or
+// FS_COMMON can point elsewhere). Gives the 環境 menu each environment's game list; missing or unreadable → none,
+// and the page keeps its built-in list (public/envs.js). Hosts outside ALLOWED_HOSTS are left out.
+function sharedConfigDir() {
+  if (process.env.FS_COMMON_CONFIG) return process.env.FS_COMMON_CONFIG;
+  return path.join(process.env.FS_COMMON || path.join(APP_DIR, '..', 'FS common'), 'config');
+}
+
+const allowedUrl = (u) => { try { return isAllowed(new URL(u)); } catch { return false; } };
+
+async function sharedListEnvs() {
+  try {
+    const text = await readFile(path.join(sharedConfigDir(), 'environments.json'), 'utf8');
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ''));
+    return (Array.isArray(raw.environments) ? raw.environments : [])
+      .filter((e) => e && e.name && allowedUrl(e.list))
+      .map((e) => ({ name: String(e.name), label: String(e.label || e.name), url: String(e.list) }));
+  } catch {
+    return [];
+  }
+}
+
+async function sharedEnvsScript(res) {
+  res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'no-store' });
+  res.end(`window.FS_SHARED_ENVS = ${JSON.stringify(await sharedListEnvs())};\n`);
 }
 
 const timeoutError = (message) => Object.assign(new Error(message), { code: 'TIMEOUT' });
@@ -155,6 +183,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (pathname === '/api/live') return livePage(req, res);
     if (pathname === '/api/proxy') return await proxy(res, searchParams.get('url') || '');
+    if (pathname === '/shared-envs.js') return await sharedEnvsScript(res);
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
     return await serveStatic(res, pathname);
   } catch (err) {
@@ -198,5 +227,8 @@ server.listen(PORT, HOST, () => {
     console.log('\n這個視窗關掉，網站就會停止。');
   }
   console.log(`\n代理允許的網域：${ALLOWED_HOSTS.join(', ')}`);
+  sharedListEnvs().then((envs) => console.log(envs.length
+    ? `環境清單：共用設定 FS common（${envs.map((e) => e.name).join('、')}）`
+    : '環境清單：內建（找不到共用設定 FS common）'));
   if (EXIT_WHEN_CLOSED) console.log('\n關掉瀏覽器裡的網頁後，這個視窗會在幾秒內自動關閉。');
 });

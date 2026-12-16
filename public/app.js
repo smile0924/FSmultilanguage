@@ -4,6 +4,7 @@ import {
 import {
   fetchText, loadGameList, parseDemoLink, resolveGamePages, pageKindName, collectGameStrings, SOURCE_KINDS,
 } from './game-source.js';
+import { listEnvs } from './envs.js';
 
 const $ = (id) => document.getElementById(id);
 const EMPTY_SHEET = { headerRow: 0, columns: [], languages: [], rows: [] };
@@ -17,16 +18,7 @@ const CONTENT_IMAGES = '*images';
 // Row results images cannot improve on, so OCR is skipped when every Excel line ends up this way.
 const SETTLED = new Set(['match', 'covered']);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-// Game lists of each environment (the test-account links). map.js sits next to each list.jsp.
-// Their game files come from sibling hosts (qa-static.object1.net, contents.fastspinplay.com…),
-// so server.js allows each of these domains.
-const LIST_ENVS = [
-  { id: 'rng', name: 'RNG', url: 'https://qa-go.object1.net/touch/fsnew/list.jsp' },
-  { id: 'dev', name: 'DEV', url: 'https://dev-go.object1.net/touch/fsnew/list.jsp' },
-  { id: 'stg', name: 'STG', url: 'https://lobby-egame-staging.fsuat.com/touch/fsnew/list.jsp' },
-  { id: 'fun', name: 'FUN', url: 'https://go.fastspindemo.com/touch/fsnew/list.jsp' },
-  { id: 'live', name: 'FS LIVE', url: 'https://go.fastspinplay.com/touch/fsnew/list.jsp' },
-];
+const LIST_ENVS = listEnvs(globalThis.FS_SHARED_ENVS);   // public/envs.js
 const ENV_CUSTOM = 'custom';
 // Fixed by request (not adjustable): a near line under 95% similar to an Excel answer counts as not found
 // (遊戲找不到 + Excel 未列出) rather than 文字不符. A match always needs the same text either way.
